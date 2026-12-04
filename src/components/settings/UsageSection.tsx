@@ -82,7 +82,7 @@ export function UsageSection() {
               <div className="bg-blue-50/50 dark:bg-blue-950/20 p-3 rounded-md border border-blue-100 dark:border-blue-900 text-xs text-blue-800 dark:text-blue-300 flex gap-2 items-start mt-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <p>
-                  <strong>Note on Estimates:</strong> Costs are estimated using published list pricing and treat all stored tokens as output tokens. Your actual bill from Anthropic/OpenAI/Google/Groq may differ depending on provider plan, input/output splits, caching, or volume discounts. Groq estimates are unavailable when Quasar cannot determine your plan's pricing.
+                  <strong>Note on Estimates:</strong> Costs are estimated using published list pricing and treat all stored tokens as output tokens. Your actual bill from Anthropic/OpenAI/Google/Groq may differ depending on provider plan, input/output splits, caching, or volume discounts. Groq estimates are unavailable when Quasar cannot determine your plan&apos;s pricing.
                 </p>
               </div>
             </div>
