@@ -27,9 +27,9 @@ The following features are **in scope for v1.0**. Everything else goes below in 
 - [x] MCP tool integrations (GitHub, filesystem) (M5)
 - [x] LangGraph multi-agent pipeline (M5)
 - [x] Production RAG evaluation suite (RAGAS 0.4.3 runner in evals/run_eval.py) (M6)
-- [ ] Token cost dashboard (M6 — planned)
-- [ ] LangSmith tracing (M6 — planned)
-- [ ] Docker + GitHub Actions CI/CD (M6 — planned)
+- [x] Token usage and estimated cost dashboard
+- [x] Optional LangSmith tracing
+- [x] Docker backend and GitHub Actions CI checks; backend deployment is Render auto-deploy from `main`
 
 ---
 
@@ -67,7 +67,7 @@ These are improvements to existing features. Pick from this list once v1.0 is sh
 - [ ] Scoped memory per workspace (some facts are project-specific, not user-wide)
 
 ### Agents
-- [ ] Figma MCP tool — "implement this component from Figma" workflow
+- [ ] Figma MCP tool — "implement this component from Figma" workflow (a read-only helper exists; end-to-end agent integration remains future work)
 - [ ] PostgreSQL MCP tool — run read-only SQL against user's own DB
 - [ ] Browser MCP tool — web scraping, screenshot, form filling
 - [ ] Human-in-the-loop approvals UI — explicit approve/reject before each tool call

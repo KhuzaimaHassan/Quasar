@@ -114,11 +114,11 @@ Document fragments with their vector embeddings.
 | `document_id` | `uuid` FK → documents | |
 | `chunk_index` | `int` | Ordering within document |
 | `content` | `text` | Raw chunk text |
-| `embedding` | `vector(1536)` | pgvector column — 1536 for OpenAI, 768 for Cohere |
-| `metadata` | `jsonb` | Page number, section heading, etc. |
+| `embedding` | `vector(768)` | pgvector column for `gemini-embedding-001` |
+| `metadata` | `jsonb` | Currently empty; page number/section heading are not persisted. |
 | `created_at` | `timestamptz` | |
 
-> **Note:** The embedding dimension must match the model you choose. Set `vector(1536)` for OpenAI `text-embedding-3-small`, `vector(1024)` for Cohere `embed-english-v3`.
+> **Note:** The deployed implementation uses `gemini-embedding-001` at 768 dimensions. Changing model or dimensionality requires re-embedding existing chunks and a compatible schema migration; other providers in early design notes are not runtime options for document ingestion.
 
 ### `message_sources`
 

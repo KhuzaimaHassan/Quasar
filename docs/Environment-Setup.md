@@ -6,7 +6,7 @@ Complete local development setup from scratch. Follow these steps in order.
 
 ## Prerequisites
 
-Install these before anything else.
+Install these before anything else. For Windows, use the equivalent installers/package manager where a Unix-specific command is shown.
 
 ### Node.js 20+
 ```bash
@@ -30,7 +30,7 @@ python --version  # should print Python 3.11.x
 Install Tesseract OCR and its English language data for local backend development, then ensure the `tesseract` executable is on `PATH` (`tesseract --version` should work). The backend Docker image installs Tesseract automatically. The document parser uses `OCR_LANGUAGE=eng` by default; change it only when the corresponding Tesseract language data is installed.
 
 ### Docker Desktop
-Download from [docker.com/get-started](https://www.docker.com/get-started). Required for running PostgreSQL and Redis locally.
+Download from [docker.com/get-started](https://www.docker.com/get-started). Required for running PostgreSQL locally.
 
 ```bash
 docker --version    # confirm installation
@@ -62,13 +62,12 @@ You need accounts with these services before starting:
 | Service | Free tier | What it's used for |
 |---------|-----------|-------------------|
 | [Google AI Studio](https://aistudio.google.com) | Free | Gemini API access |
-| [Anthropic](https://console.anthropic.com) | Pay-as-you-go | Claude API |
-| [OpenAI](https://platform.openai.com) | Pay-as-you-go | GPT-4 + embeddings |
+| [Anthropic](https://console.anthropic.com) | Pay-as-you-go | Optional BYOK chat models |
+| [OpenAI](https://platform.openai.com) | Pay-as-you-go | Optional BYOK chat models |
 | [Clerk](https://clerk.com) | Free | Authentication |
 | [Supabase](https://supabase.com) | Free | PostgreSQL + pgvector + Storage |
-| [Upstash](https://upstash.com) | Free | Redis |
 | [Render](https://render.com) | Free | FastAPI backend hosting |
-| [LangSmith](https://smith.langchain.com) | Free | LLM tracing (M6) |
+| [LangSmith](https://smith.langchain.com) | Free tier | Optional LLM tracing |
 | [Vercel](https://vercel.com) | Free | Frontend hosting |
 | [GitHub](https://github.com) | Free | Code + CI/CD |
 
@@ -125,14 +124,7 @@ cd quasar
 
 ---
 
-## Step 4: Set Up Upstash Redis
-
-1. Create a new Redis database at [upstash.com](https://upstash.com).
-2. Copy the **Redis URL** → `REDIS_URL`
-
----
-
-## Step 4.5: Set Up Google AI Studio
+## Step 4: Set Up Google AI Studio
 
 1. Go to [aistudio.google.com](https://aistudio.google.com).
 2. Create an API key (note that it's created as an auth key by default).
