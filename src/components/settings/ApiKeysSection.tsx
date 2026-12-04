@@ -22,6 +22,11 @@ const PROVIDERS = [
     name: "Google (Gemini Pro)",
     description: "A Google API key is required for premium Gemini models. Free Flash models use the server's key.",
   },
+  {
+    id: "groq",
+    name: "Groq (GPT-OSS 20B)",
+    description: "Unlocks GPT-OSS 20B through Groq. Free-tier access has account-specific rate limits; usage and model availability depend on your Groq plan.",
+  },
 ];
 
 export function ApiKeysSection() {

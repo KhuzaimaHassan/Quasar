@@ -50,7 +50,7 @@ User-provided API keys for premium models are stored using application-level AES
 
 ### What never goes in the database
 - Passwords (Clerk handles this)
-- API keys for Anthropic/OpenAI
+- User API keys for Anthropic/OpenAI/Google/Groq
 - Supabase service role key
 - Any symmetric encryption keys
 

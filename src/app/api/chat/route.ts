@@ -188,6 +188,14 @@ export async function POST(req: Request) {
           const { createOpenAI } = await import('@ai-sdk/openai');
           const openai = createOpenAI({ apiKey: decryptedKey });
           languageModel = openai(modelId);
+        } else if (provider === 'groq') {
+          const { createOpenAI } = await import('@ai-sdk/openai');
+          const groq = createOpenAI({
+            apiKey: decryptedKey,
+            baseURL: 'https://api.groq.com/openai/v1',
+          });
+          // Groq exposes the OpenAI-compatible Chat Completions endpoint.
+          languageModel = groq.chat(modelId);
         } else if (provider === 'google') {
           const { createGoogleGenerativeAI } = await import('@ai-sdk/google');
           const googleBYOK = createGoogleGenerativeAI({ apiKey: decryptedKey });

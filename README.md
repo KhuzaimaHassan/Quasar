@@ -25,7 +25,7 @@ An AI developer workspace for streaming conversations, answers with sources, and
 
 | | Inside Quasar |
 | :--- | :--- |
-| 💬 **Chat across providers** | Stream responses, render code, and choose a model per conversation. New chats default to Gemini 3.5 Flash-Lite; Hydrogen and 3.8 Flash remain selectable, subject to provider availability. Premium models require your own provider key. |
+| 💬 **Chat across providers** | Stream responses, render code, and choose a model per conversation. New chats default to Gemini 3.5 Flash-Lite; premium models, including Groq GPT-OSS 20B, require your own provider key. |
 | 📚 **Ask your documents** | Upload PDF or DOCX files—including scanned PDFs and supported embedded DOCX images—follow indexing progress, and open source citations alongside answers. |
 | 🧠 **Keep useful context** | Save and manage preferences that carry into future conversations. |
 | 🤖 **Work with agents** | Follow Planner → Coder → Reviewer runs, inspect tool activity, and approve changes before execution. |
