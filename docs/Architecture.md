@@ -2,157 +2,88 @@
 
 ## Overview
 
-Quasar is a three-tier web application with a clear separation between the client layer, the backend/API layer, and the data/AI layer. The frontend is a Next.js app deployed on Vercel. The AI-heavy workloads (RAG, agents, embeddings) run in a separate FastAPI service deployed via Docker. Both talk to the same PostgreSQL database and Supabase Storage bucket.
+Quasar separates the web application, its authenticated API layer, a Python AI backend, and shared data services. The Next.js application and API routes run on Vercel. FastAPI runs as a Docker service on Render and handles document ingestion, retrieval, and LangGraph agent runs. Both services use the shared Supabase PostgreSQL database; files are stored in Supabase Storage.
 
----
+## System diagram
 
-## Layer Diagram
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│  CLIENT LAYER (Vercel)                                      │
-│  Next.js 14 · shadcn/ui · Tailwind · React Query           │
-│  Clerk (auth) · Vercel AI SDK (streaming)                   │
-└───────────────────────────┬─────────────────────────────────┘
-                            │ HTTPS / SSE
-┌───────────────────────────▼─────────────────────────────────┐
-│  BACKEND LAYER                                              │
-│                                                             │
-│  Next.js API Routes          FastAPI Service               │
-│  (auth, CRUD, chat)          (RAG, agents, embeddings)     │
-│                                                             │
-│  MCP Gateway                                               │
-│  (GitHub · Filesystem · Figma · PostgreSQL)                │
-│                                                             │
-│  LangGraph Pipeline                                        │
-│  Planner → Researcher → Coder → Reviewer → Executor        │
-└───────────────────────────┬─────────────────────────────────┘
-                            │
-┌───────────────────────────▼─────────────────────────────────┐
-│  DATA / AI LAYER                                            │
-│                                                             │
-│  PostgreSQL + Prisma   pgvector (embeddings)               │
-│  Upstash Redis (rate limit)  Supabase Storage              │
-│  LLM APIs (Gemini/Anthropic/OpenAI)   LangSmith (Tracing)  │
-└─────────────────────────────────────────────────────────────┘
+```text
+Browser
+  │ HTTPS / streamed chat responses
+  ▼
+Next.js application and API routes (Vercel)
+  ├─ Clerk authentication, ownership checks, quotas, chat/model routing
+  ├─ Document and attachment upload orchestration
+  └─ Internal authenticated requests ───────────────┐
+                                                    ▼
+                                       FastAPI service (Render)
+                                       ├─ Parse PDF/DOCX; local Tesseract OCR
+                                       ├─ Chunk and Gemini-embed documents
+                                       ├─ Hybrid retrieval: vector + BM25, RRF
+                                       └─ LangGraph planner/coder/reviewer/executor
+                                                    │
+                 ┌──────────────────────────────────┴─────────────────────┐
+                 ▼                                                        ▼
+       Supabase PostgreSQL + pgvector                         Supabase Storage
+       Prisma data + chunk embeddings                         Documents and files
 ```
 
----
+## Application responsibilities
 
-## Components
+### Next.js frontend and API
 
-### Client Layer
+The Next.js App Router serves the UI and API routes. The API authenticates requests with Clerk, verifies record ownership, applies durable per-user quotas in PostgreSQL, coordinates uploads, and routes chat requests to the selected provider. Chat streams through the Vercel AI SDK. Provider secrets and user BYOK keys stay server-side; user keys are encrypted at rest.
 
-| Component | Technology | Responsibility |
-|-----------|-----------|----------------|
-| Pages and routing | Next.js 14 App Router | URL structure, layouts, SSR |
-| UI components | shadcn/ui + Tailwind | Design system, accessible components |
-| State and cache | React Query (TanStack Query) | Server state, optimistic updates |
-| Streaming | Vercel AI SDK (`useChat`) | SSE stream consumption, token rendering |
-| Auth UI | Clerk components | Sign-up, sign-in, user button |
+### FastAPI backend
 
-### Backend — Next.js API Routes
+FastAPI handles internal document ingestion and retrieval, Gemini text embeddings, and LangGraph agent execution. Next.js calls protected backend endpoints using the shared internal service secret. FastAPI uses `asyncpg` for its database operations. Shared tables and migrations are managed with Prisma; document vectors use the PostgreSQL `pgvector` extension.
 
-Used for M1 and M2. Handles:
-- Auth webhook from Clerk (sync user to DB on first sign-in)
-- Workspace CRUD
-- Conversation and message CRUD
-- Chat completions with streaming (via Vercel AI SDK + Claude)
-- File upload orchestration (presign URL → Supabase Storage → trigger ingestion)
+### Data services
 
-### Backend — FastAPI Service
+- **PostgreSQL** stores users, workspaces, conversations, documents, chunks, memories, API quotas, and agent-run indexes.
+- **pgvector** stores 768-dimensional `gemini-embedding-001` vectors and performs cosine-distance search.
+- **Supabase Storage** holds uploaded documents and workspace agent files. Signed URLs are issued through authenticated application routes.
+- **LLM providers** include Google Gemini and optional Anthropic/OpenAI BYOK models. Provider/model availability is deployment configuration, not a guarantee of service availability.
+- **LangSmith** tracing is optional and sensitive values are redacted before tracing.
 
-Introduced in M3. Handles:
-- Document ingestion pipeline (parse → chunk → embed → store)
-- Semantic retrieval for RAG
-- LangGraph agent execution
-- MCP gateway endpoints
+## Chat request flow
 
-FastAPI is chosen here because Python has the richest ecosystem for document parsing (`unstructured`), embeddings (`sentence-transformers`, `openai`), and LangGraph.
-It connects directly to the shared PostgreSQL database using the `asyncpg` driver for maximum asynchronous performance, and relies heavily on the `pgvector` extension for efficient vector similarity search on document embeddings.
+1. The browser submits UI messages to `POST /api/chat`.
+2. Next.js authenticates the user, checks the conversation belongs to them, and applies the chat quota.
+3. The current user message is persisted. The request context includes up to ten qualifying user-wide memories, workspace document retrieval when available, and at most the last 30 converted conversation messages.
+4. Document retrieval embeds the query, obtains vector candidates above the configured similarity threshold, then combines vector and BM25 ranks with reciprocal rank fusion (RRF). There is no separate learned reranker model.
+5. Next.js streams output from the model selected for the conversation and persists the resulting message, citations, completion state, and available token usage.
 
-### MCP Gateway
+The 30-message cap is a count limit, not a token budget. There is no automatic context summarization or token-overflow retry. See [AI-Pipeline.md](AI-Pipeline.md) and [Memory.md](Memory.md).
 
-A thin router layer inside FastAPI that wraps external tool APIs in a standard MCP interface. Each tool is a separate module:
-- `tools/github.py` — list repos, create issues, open PRs, commit files
-- `tools/filesystem.py` — sandboxed read/write in a workspace directory
-- `tools/figma.py` — fetch file metadata and component specs (read-only)
-- `tools/postgres.py` — run read-only SQL queries against the user's own DB (future)
+## Document ingestion flow
 
-### LangGraph Pipeline
+1. The user uploads a PDF or DOCX through the Documents page. Next.js creates a document record and signed upload URL; the browser uploads bytes to Supabase Storage.
+2. Next.js sends an authenticated ingestion request to FastAPI.
+3. PyMuPDF extracts selectable PDF text. Pages containing images receive local Tesseract partial OCR. `python-docx` extracts paragraphs; Tesseract OCR is applied to supported raster images embedded in DOCX.
+4. Extracted text is split with paragraph/sentence-aware token chunking and overlap.
+5. Gemini `gemini-embedding-001` produces 768-dimensional vectors, stored with chunks in PostgreSQL/pgvector.
+6. The document becomes `ready`, or `failed` with a surfaced error. Failed/stale documents can be manually retried; retry is not automatic.
 
-A finite-state machine with the following nodes:
+OCR is text recognition, not image understanding. It does not send image bytes to a vision model. Direct chat image attachments are sent as model inputs; direct chat PDF/DOCX attachments remain downloadable and are not indexed by this ingestion pipeline. See [RAG.md](RAG.md).
 
-```
-START
-  ↓
-Planner       (decomposes the user task into steps)
-  ↓
-Researcher    (RAG retrieval + web search if needed)
-  ↓
-Coder         (generates code files or shell commands)
-  ↓
-Reviewer      (validates output, checks for errors)
-  ↓
-Executor      (runs code, commits to GitHub, calls MCP tools)
-  ↓
-END
-```
+## Agent execution
 
-State is persisted to `agent_runs` table so runs are resumable.
+Agent requests use a FastAPI LangGraph graph: Planner → Coder → Reviewer. The reviewer can route back to the coder within a bounded revision count. Approved plans pause at a human approval interrupt; after approval the Executor writes to the workspace sandbox or selected GitHub repository. There is no Researcher node and arbitrary shell execution (`run_command`) is intentionally absent. LangGraph checkpoints hold graph state in PostgreSQL; `AgentRun` is an index and stores pending approval data, not every state snapshot. Checkpointing does not automatically restart a crashed worker. See [Agents.md](Agents.md).
 
----
+## Deployment environments
 
-## Data Flow — Chat Request
+| Environment | Frontend/API | FastAPI | Data |
+|---|---|---|---|
+| Local | `localhost:3000` | `localhost:8000` | Configured local or shared PostgreSQL and Supabase Storage |
+| Vercel preview | Per-branch Vercel URL | Uses configured `FASTAPI_SERVICE_URL`, commonly the shared Render service | Configured shared Supabase services unless separately provisioned |
+| Production | `https://qausar.vercel.app` | Render Docker web service | Supabase PostgreSQL/pgvector and Storage |
 
-```
-User types message
-  → useChat sends POST /api/chat
-  → Next.js API route validates session (Clerk)
-  → Fetches conversation history from PostgreSQL
-  → If workspace has documents: calls FastAPI /retrieve
-    → pgvector similarity search
-    → top-k chunks returned
-  → Injects chunks + history into Claude prompt
-  → Streams response back via SSE
-  → On stream end: persists message + token count to DB
-```
+Vercel preview deployments do not automatically create an isolated backend or database. Follow [Deployment.md](Deployment.md) and [Environment-Setup.md](Environment-Setup.md) when configuring environments.
 
-## Data Flow — Document Ingestion
+## Source references
 
-```
-User uploads PDF
-  → Client requests presigned URL from Next.js API
-  → Client uploads directly to Supabase Storage
-  → Next.js API creates document record (status: pending)
-  → Next.js API calls FastAPI POST /ingest
-    → Parses file (unstructured / PyMuPDF)
-    → Splits into chunks (token-aware, with overlap)
-    → Embeds each chunk (OpenAI / Cohere embeddings)
-    → Stores chunks + embeddings in pgvector
-  → Updates document status: ready
-  → Client polls document status and shows success
-```
-
----
-
-## Key Design Decisions
-
-See [Decisions.md](Decisions.md) for the full ADR list. The short versions:
-
-- **Next.js API routes first, FastAPI only from M3** — avoids dual-service complexity in early milestones.
-- **pgvector over Pinecone** — keeps infra simple; add Pinecone if chunks exceed ~1M.
-- **In-memory message cap over Redis for short-term memory (ADR-011)** — 30-message slice suffices given large model context windows; avoids extra cache infrastructure.
-- **LangSmith covers observability scope (ADR-018)** — unified LLM trace and latency tracking in LangSmith superseded separate OpenTelemetry spans.
-- **Clerk over Auth.js** — faster to implement, better DX, free tier is sufficient.
-- **Supabase Storage over S3** — same bucket as DB provider, row-level security, no extra account.
-
----
-
-## Environments
-
-| Environment | Frontend | Backend | DB |
-|-------------|----------|---------|-----|
-| Local dev | `localhost:3000` | `localhost:8000` | Local PostgreSQL |
-| Preview | Vercel preview URL | — (calls local or prod) | Supabase cloud |
-| Production | Vercel prod URL | Docker on Railway/Fly.io | Supabase cloud |
+- Chat: `src/app/api/chat/route.ts`, `src/lib/rag.ts`
+- Upload and ingestion: `src/lib/queries/documents.ts`, `src/app/api/documents/`, `backend/routers/ingest.py`, `backend/core/parsing.py`
+- Chunking, embedding, and retrieval: `backend/core/chunking.py`, `backend/core/embeddings.py`, `backend/core/retrieval.py`, `backend/core/reranking.py`
+- Agents: `backend/agents/`, `backend/routers/agents_run.py`
+- Deployment: `render.yaml`, `backend/Dockerfile`, `docs/Deployment.md`

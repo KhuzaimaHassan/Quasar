@@ -9,7 +9,7 @@ Quasar handles API keys, user data, and document uploads. This document covers t
 ## Authentication and Authorisation
 
 ### Authentication
-All routes are protected by Clerk. The session is validated server-side on every request using `auth()` from `@clerk/nextjs`. There are no client-side-only auth checks.
+User-facing protected Next.js API routes validate the Clerk session server-side. Public routes such as the Clerk webhook and internal FastAPI routes use their route-specific verification mechanisms; do not assume every route uses Clerk `auth()`.
 
 ```typescript
 // Every API route starts with this
@@ -35,7 +35,7 @@ Return 404 (not 403) when a resource belongs to another user — this avoids lea
 
 ### Internal Service Trust Boundary (FastAPI)
 
-The FastAPI backend is strictly an internal service and is not exposed to end users. It trusts any caller presenting a valid `X-Internal-Secret` matching `INTERNAL_SERVICE_SECRET`. Consequently, FastAPI does **not** independently verify resource ownership (such as checking whether a `workspace_id` or `conversation_id` belongs to the requesting user) — all user authentication, rate limiting, and ownership enforcement are deliberately handled at the Next.js API layer before forwarding requests. This is an intentional, load-bearing architecture decision: the Next.js backend serves as the single security gateway and authoritative source of truth for user context and access control.
+FastAPI endpoints intended for internal calls validate `X-Internal-Secret` against `INTERNAL_SERVICE_SECRET`. Next.js authenticates the user and performs ownership checks before forwarding requests. The shared-secret check does not provide end-user authentication at FastAPI or by itself restrict network exposure; treat deployment/network exposure separately. Backend routes may also validate document and workspace state for their operations.
 
 ---
 
@@ -94,22 +94,9 @@ Cap uploads at 25 MB on the Supabase Storage bucket policy. Return a clear error
 
 ## MCP Tool Safety
 
-The filesystem tool (`tools/filesystem.py`) operates in a sandboxed directory. Any path that traverses out of the sandbox is rejected:
+The filesystem tool (`backend/tools/filesystem.py`) stores workspace files through Supabase Storage. It validates workspace-relative paths and rejects traversal and absolute paths. It does not execute arbitrary shell commands.
 
-```python
-def safe_path(workspace_id: str, user_path: str) -> str:
-    base = Path(f"/tmp/quasar/{workspace_id}").resolve()
-    target = (base / user_path).resolve()
-    if not str(target).startswith(str(base)):
-        raise ValueError("Path traversal attempt blocked")
-    return str(target)
-```
-
-The `run_command` tool executes inside a Docker container with:
-- No network access
-- Read-only filesystem except the workspace directory
-- 30-second timeout
-- Non-root user
+The `run_command` tool is intentionally not implemented. Running an unisolated shell in the shared FastAPI container would weaken security; per-run container isolation is outside the current deployment design. GitHub and filesystem tools are called through the agent's approval flow.
 
 ---
 
@@ -117,7 +104,7 @@ The `run_command` tool executes inside a Docker container with:
 
 Agents can take real-world actions (commit to GitHub, write files). Safety constraints:
 
-- **Confirmation required** before committing to `main` or deleting files — surface an approval step in the UI.
+- **Human approval gate** before the Executor performs its planned file writes or GitHub changes.
 - **Max 20 tool calls per agent run** — prevent runaway agents.
 - **5-minute timeout on all agent runs**.
 - **Reviewer node** validates code before Executor runs it.
@@ -156,7 +143,7 @@ Apply rate limits on:
 - `POST /api/documents/upload-url` — 10 uploads per hour per user
 - `POST /api/agents/run` — 5 agent runs per hour per user
 
-Use Upstash Redis with a sliding window algorithm for rate limiting in Next.js:
+The current implementation stores hashed user quota buckets in PostgreSQL and updates them atomically (ADR-020). Upstash is not used at runtime. The following is historical implementation guidance only and is not current:
 
 ```typescript
 import { Ratelimit } from '@upstash/ratelimit';

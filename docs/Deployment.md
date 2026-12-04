@@ -205,8 +205,7 @@ docker run -p 8000:8000 --env-file .env quasar-backend
 ```
 .github/
   workflows/
-    ci.yml         # Runs on every PR — lint, type-check, test
-    deploy.yml     # Runs on push to main — deploy backend to Railway
+    ci.yml         # Runs on pull requests and pushes; Render deploys backend from main
 ```
 
 ### CI (`ci.yml`)
@@ -251,7 +250,7 @@ The backend is deployed using Render's Infrastructure-as-Code (IaC) with `render
 1. **`render.yaml`**: Defined in the root directory. It configures the Docker runtime, root directory (`backend`), health check path (`/health`), and required environment variables.
 2. **PORT Binding**: Render injects a `$PORT` environment variable. The Dockerfile `CMD` uses `sh -c` to ensure this variable is expanded at runtime so the container binds to the correct port.
 3. **Deployment**: Connect the GitHub repository in the Render Dashboard via the "Blueprint" flow. Render will auto-detect `render.yaml` and deploy on every push to `main`.
-4. **Cold Starts**: Render's free tier sleeps after 15 minutes of inactivity. We handle this explicitly in the Next.js API routes with a 6-second timeout for retrieval (graceful degradation) and a 60-second execution limit for ingestion (to outlast the 30-60s cold start).
+4. **Cold starts and request bounds**: Render's free instance can sleep while idle. Retrieval uses a bounded request and may gracefully continue without document context if the backend is unavailable. Ingestion uses one 150-second upstream deadline within the configured 180-second Vercel function budget; there are no automatic ingestion retries. Manual retry is available in Documents.
 
 Vercel deployment is automatic — Vercel's GitHub integration handles it. No extra workflow needed for the frontend.
 
@@ -259,9 +258,9 @@ Vercel deployment is automatic — Vercel's GitHub integration handles it. No ex
 
 ## Database Migrations in Production
 
-1. Migrations run in the `deploy.yml` workflow **after** the backend deploys but **before** traffic switches over.
-2. All migrations must be backwards-compatible (no dropping columns while old code is live).
-3. Use a two-step process for breaking changes: add column (deploy) → backfill data (deploy) → remove old column (deploy).
+1. CI checks migration consistency; it does not apply migrations to Supabase.
+2. Apply reviewed migrations to the intended database explicitly before deploying code that requires them.
+3. Keep migrations backwards-compatible (no dropping columns while old code is live). For breaking changes, add → backfill → remove in separate releases.
 
 ---
 

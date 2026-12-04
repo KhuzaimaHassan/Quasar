@@ -1,6 +1,6 @@
 # GitHub Setup
 
-Complete instructions for creating the Quasar repository, labels, milestones, and all 38 issues.
+Historical project bootstrap notes: repository setup, labels, milestones, and the original issue plan. The repository and application already exist; issue bodies below are historical plans, not current implementation specifications. For actual behavior, use the feature guides and source code.
 
 ---
 
@@ -137,7 +137,7 @@ Or open them manually through the GitHub UI.
 
 ### Milestone 3 — RAG [FULLY COMPLETE ✅]
 
-*(Note: All issues for this milestone, including #85 through #91, are now fully implemented and tested.)*
+*(Historical note: Much of this milestone was implemented in later PRs. The original issue descriptions below contain stale assumptions and are not authoritative; consult [RAG.md](RAG.md), [API.md](API.md), and current code.)*
 
 **#14** — Document upload UI (drag-and-drop, progress bar) [IMPLEMENTED]
 - Label: `ux`
@@ -149,7 +149,7 @@ Or open them manually through the GitHub UI.
 
 **#17** — Semantic retrieval (cosine similarity via pgvector) [IMPLEMENTED]
 - Label: `ai`
-- Body: Implement `POST /retrieve` in FastAPI. Embed the query. Run `ORDER BY embedding <=> $query_vector LIMIT 10`. Filter by workspace and similarity threshold (> 0.7). Return top-5 chunks with similarity scores. (Note: Implemented as a FastAPI-only endpoint without Next.js integration yet. Page-level metadata for citations is explicitly deferred).
+- Body: Original plan only. Current retrieval is integrated with chat, uses the configured threshold documented in [RAG.md](RAG.md), and provides citations; do not use the historical `> 0.7` value as the current setting.
 
 - [x] Issue #89: Chat Integration (Inject retrieved chunks into chat context, show citations in UI)
 - Label: `ai`
@@ -199,9 +199,9 @@ Or open them manually through the GitHub UI.
 - Label: `ai`
 - Body: `tools/filesystem.py`. Sandboxed to `/tmp/quasar/{workspace_id}/`. Tools: `read_file`, `write_file`, `list_files`, `delete_file`. Reject any path that traverses out of the sandbox (`../` etc). Log all operations.
 
-**#28** — LangGraph state machine (Planner → Coder → Reviewer nodes)
+**#28** — LangGraph state machine (implemented graph: Planner → Coder → Reviewer → approval → Executor)
 - Label: `ai`
-- Body: Install `langgraph`. Define `AgentState` TypedDict. Implement Planner, Researcher, Coder, Reviewer, Executor nodes. Wire with `StateGraph`, add conditional edge from Reviewer back to Coder if review fails. Compile and test with a simple task.
+- Body: Historical initial plan. The Researcher node was not implemented. See [Agents.md](Agents.md) for the current graph, structured schemas, approval boundary, and recovery behavior.
 
 **#29** — agent_runs table + API (start, poll, cancel)
 - Label: `infra`
