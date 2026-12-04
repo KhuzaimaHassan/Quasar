@@ -1,4 +1,4 @@
-export type Provider = 'google' | 'anthropic' | 'openai';
+export type Provider = 'google' | 'anthropic' | 'openai' | 'groq';
 
 export interface ModelConfig {
   id: string;
@@ -85,6 +85,12 @@ export const MODEL_CATALOG: ModelConfig[] = [
     id: 'gpt-4o',
     label: 'GPT-4o',
     provider: 'openai',
+    requiresKey: true,
+  },
+  {
+    id: 'openai/gpt-oss-20b',
+    label: 'GPT-OSS 20B (Groq)',
+    provider: 'groq',
     requiresKey: true,
   },
 ];

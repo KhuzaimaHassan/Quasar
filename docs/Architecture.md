@@ -42,7 +42,7 @@ FastAPI handles internal document ingestion and retrieval, Gemini text embedding
 - **PostgreSQL** stores users, workspaces, conversations, documents, chunks, memories, API quotas, and agent-run indexes.
 - **pgvector** stores 768-dimensional `gemini-embedding-001` vectors and performs cosine-distance search.
 - **Supabase Storage** holds uploaded documents and workspace agent files. Signed URLs are issued through authenticated application routes.
-- **LLM providers** include Google Gemini and optional Anthropic/OpenAI BYOK models. Provider/model availability is deployment configuration, not a guarantee of service availability.
+- **LLM providers** include server-key Google Gemini and optional Anthropic/OpenAI/Groq BYOK models. Provider/model availability is deployment configuration, not a guarantee of service availability.
 - **LangSmith** tracing is optional and sensitive values are redacted before tracing.
 
 ## Chat request flow

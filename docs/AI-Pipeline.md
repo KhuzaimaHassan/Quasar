@@ -12,10 +12,13 @@ Quasar's Next.js chat route authenticates the account, checks conversation owner
 | `gemini-2.5-pro` | Google BYOK option; scheduled provider routing/deprecation changes should be reviewed separately. |
 | `claude-sonnet-5`, `claude-sonnet-4-6`, `claude-haiku-4-5-20251001` | Anthropic BYOK options. |
 | `gpt-4o` | OpenAI BYOK option. |
+| `openai/gpt-oss-20b` | Groq BYOK option; Groq's Free plan has request limits, while paid usage is billed by tokens. Quasar cannot determine the account's Groq plan, so its cost estimate is unavailable. |
 
 Models are stored per conversation. Selecting a new-chat default does not rewrite existing conversations. Legacy IDs `gemini-1.5-flash`, `gemini-3.5-flash`, `gemini-3.8-flash` and `gemini-4-hydrogen` resolve to Flash-Lite at request time because the deployment's Google project previously returned provider errors for them. Gemini 3.6 Flash and 3.1 Flash-Lite are exposed as free-tier alternatives; free-tier listing does not guarantee access or quota on every Google project. `DEFAULT_MODEL_ID` and `BACKGROUND_MODEL_ID` remain independent. Premium options still require an encrypted user key, checked on the server as well as in the picker. There is no automatic fallback or replay of a failed generation.
 
 Google lists free input/output tiers for the models above. This does not mean all Google features are free: grounding may be unavailable or separately limited, and actual model access depends on the configured Google project. See [Google's models](https://ai.google.dev/gemini-api/docs/models) and [pricing](https://ai.google.dev/gemini-api/docs/pricing).
+
+Groq is configured through the OpenAI-compatible Chat Completions endpoint with the user's encrypted Groq BYOK key. `openai/gpt-oss-20b` is listed for Groq's Free plan with limits; the same model has token pricing on the Developer plan. Groq may change models and limits, so check [current models](https://console.groq.com/docs/models), [rate limits](https://console.groq.com/docs/rate-limits) and [billing](https://console.groq.com/docs/billing-faqs). Groq's older Llama free-tier model IDs have been deprecated; Quasar uses the current GPT-OSS 20B ID.
 
 ## Request and context
 
