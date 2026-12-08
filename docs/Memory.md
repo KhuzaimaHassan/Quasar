@@ -4,7 +4,7 @@ Quasar uses the last 30 messages as short-term conversation context and stores l
 
 ## Extraction and retrieval
 
-After a successful chat response, background extraction runs when the submitted history length is divisible by five (`messages.length % 5 === 0`). This counts messages in the request, not every fifth user turn. The extractor receives that submitted history and asks for durable user facts in four categories:
+After a successful chat response, background extraction runs when the submitted history length is divisible by five (`messages.length % 5 === 0`). This still counts client request messages, not every fifth user turn. When triggered, extraction loads up to the latest 50 persisted user messages from the authenticated conversation; client-provided assistant messages are not accepted as evidence for user memories. The extractor asks for durable user facts in four categories:
 
 | Scope | Example key/value |
 |---|---|

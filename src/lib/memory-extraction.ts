@@ -11,11 +11,18 @@ export type ExtractedFact = {
   confidence: number;
 };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function extractMemories(recentMessages: any[]): Promise<ExtractedFact[]> {
+type MemorySourceMessage = {
+  role: string;
+  content: string;
+};
+
+export async function extractMemories(recentMessages: MemorySourceMessage[]): Promise<ExtractedFact[]> {
   try {
-    // Format messages for the prompt
-    const chatHistory = recentMessages.map(m => `${m.role}: ${getMessageText(m)}`).join('\n');
+    // Only direct user statements are eligible evidence for user memories.
+    const userMessages = recentMessages.filter((message) => message.role === 'user');
+    if (userMessages.length === 0) return [];
+
+    const chatHistory = userMessages.map((message) => `user: ${getMessageText(message)}`).join('\n');
 
     const result = await generateObject({
       // We always use the server's default Google key for background extraction,
