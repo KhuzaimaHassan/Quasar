@@ -232,7 +232,17 @@ export async function POST(req: Request) {
         // Trigger every 5th message (using the request's messages array length)
         if (completion.status === 'complete' && messages.length % 5 === 0) {
           after(() =>
-            extractMemories(messages)
+            db.message.findMany({
+              where: {
+                conversationId,
+                role: 'user',
+                conversation: { is: { userId: user.id } },
+              },
+              orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+              take: 50,
+              select: { role: true, content: true },
+            })
+              .then((persistedUserMessages) => extractMemories(persistedUserMessages.reverse()))
               .then(async (facts) => {
                 for (const fact of facts) {
                   try {
