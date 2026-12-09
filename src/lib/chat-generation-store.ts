@@ -36,6 +36,44 @@ export async function beginRetryGeneration(
   })
 }
 
+/** Claim the one memory-extraction trigger for each fifth persisted user turn. */
+export async function claimMemoryExtractionForTurn(
+  userId: string, conversationId: string, messageId: string, database = db,
+) {
+  return database.$transaction(async tx => {
+    const rows = await tx.$queryRaw<{ id: string; createdAt: Date; metadata: Prisma.JsonValue }[]>`
+      SELECT m."id", m."createdAt", m."metadata"
+      FROM "messages" m
+      JOIN "conversations" c ON c."id" = m."conversationId"
+      WHERE m."id" = ${messageId} AND m."conversationId" = ${conversationId}
+        AND m."role" = 'user' AND c."userId" = ${userId}
+      FOR UPDATE OF m
+    `
+    const message = rows[0]
+    if (!message) return false
+
+    const metadata = record(message.metadata)
+    if (metadata.memoryExtractionTrigger) return false
+
+    const counts = await tx.$queryRaw<{ count: bigint }[]>`
+      SELECT COUNT(*) AS count
+      FROM "messages" candidate
+      JOIN "conversations" c ON c."id" = candidate."conversationId"
+      WHERE candidate."conversationId" = ${conversationId}
+        AND candidate."role" = 'user' AND c."userId" = ${userId}
+        AND (candidate."createdAt", candidate."id") <= (${message.createdAt}, ${message.id})
+    `
+    const turnNumber = Number(counts[0]?.count ?? 0)
+    if (turnNumber === 0 || turnNumber % 5 !== 0) return false
+
+    await tx.message.update({
+      where: { id: message.id },
+      data: { metadata: { ...metadata, memoryExtractionTrigger: { turnNumber } } as Prisma.InputJsonObject },
+    })
+    return true
+  })
+}
+
 export async function setGenerationCitations(identity: Identity, citations: Prisma.InputJsonValue[], database = db) {
   return database.$transaction(async tx => {
     const row = await lockGeneration(tx, identity)
