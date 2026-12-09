@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { PrismaClient } from '@prisma/client'
-import { beginRetryGeneration, setGenerationCitations, settleChatGeneration, stopChatGeneration } from '@/lib/chat-generation-store'
+import { beginRetryGeneration, claimMemoryExtractionForTurn, setGenerationCitations, settleChatGeneration, stopChatGeneration } from '@/lib/chat-generation-store'
 import { stopChatSchema } from '@/lib/validations/chat-stop'
 import { classifyCompletion } from '@/lib/chat-completion'
 
@@ -47,6 +47,43 @@ test('PostgreSQL settles stop and late model callbacks once under ownership and 
   }
   const answers = (id: string) => first.message.findMany({ where: { conversationId: id, role: 'assistant' } })
   try {
+    await t.test('memory extraction is claimed once on each fifth persisted user turn', async () => {
+      const conversation = await first.conversation.create({ data: { userId: owner.id, model: 'gemini-4-hydrogen' } })
+      const turnIds: string[] = []
+      const baseTime = Date.now()
+      for (let index = 1; index <= 4; index++) {
+        const message = await first.message.create({ data: {
+          conversationId: conversation.id, role: 'user', content: `Turn ${index}`,
+          createdAt: new Date(baseTime + index * 1_000),
+        } })
+        turnIds.push(message.id)
+      }
+      assert.equal(await claimMemoryExtractionForTurn(owner.id, conversation.id, turnIds[3], first), false)
+
+      const fifth = await first.message.create({ data: {
+        conversationId: conversation.id, role: 'user', content: 'Turn 5',
+        createdAt: new Date(baseTime + 5_000),
+      } })
+      const concurrentClaims = await Promise.all([
+        claimMemoryExtractionForTurn(owner.id, conversation.id, fifth.id, first),
+        claimMemoryExtractionForTurn(owner.id, conversation.id, fifth.id, second),
+      ])
+      assert.equal(concurrentClaims.filter(Boolean).length, 1)
+      assert.equal(await claimMemoryExtractionForTurn(owner.id, conversation.id, fifth.id, first), false)
+
+      const sixth = await first.message.create({ data: {
+        conversationId: conversation.id, role: 'user', content: 'Turn 6',
+        createdAt: new Date(baseTime + 6_000),
+      } })
+      assert.equal(await claimMemoryExtractionForTurn(owner.id, conversation.id, sixth.id, first), false)
+
+      const foreignConversation = await first.conversation.create({ data: { userId: foreign.id, model: 'gemini-4-hydrogen' } })
+      const foreignMessage = await first.message.create({ data: {
+        conversationId: foreignConversation.id, role: 'user', content: 'Foreign message',
+      } })
+      assert.equal(await claimMemoryExtractionForTurn(owner.id, foreignConversation.id, foreignMessage.id, first), false)
+    })
+
     await t.test('a completed answer wins before Stop and is not overwritten', async () => {
       const { identity } = await start()
       assert.equal(await settleChatGeneration(identity, { reply }, first), 'saved')

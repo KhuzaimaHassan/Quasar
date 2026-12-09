@@ -13,7 +13,7 @@ import { chatRateLimiter } from '@/lib/rate-limit'
 import { RateLimitUnavailableError } from '@/lib/rate-limit-store'
 import { getGenerationErrorMessage } from '@/lib/generation-errors'
 import { createReplyRecorder } from '@/lib/chat-completion'
-import { beginRetryGeneration, setGenerationCitations, settleChatGeneration } from '@/lib/chat-generation-store'
+import { beginRetryGeneration, claimMemoryExtractionForTurn, setGenerationCitations, settleChatGeneration } from '@/lib/chat-generation-store'
 import { chatMessagesSchema, canRetryMessage } from '@/lib/validations/chat'
 import { traceChatGeneration, sanitizeTraceMetadata } from '@/lib/langsmith'
 
@@ -228,10 +228,17 @@ export async function POST(req: Request) {
         const outcome = await settleChatGeneration(generationIdentity, { reply: { text, tokenCount, tokenUsageAvailable, completion } })
         if (outcome !== 'saved') return
 
-        // Background memory extraction (Issue #95, Step 3)
-        // Trigger every 5th message (using the request's messages array length)
-        if (completion.status === 'complete' && messages.length % 5 === 0) {
-          after(() =>
+        // Trigger on every fifth persisted user turn, once per turn. Client history
+        // length is untrusted and can differ from the server's saved conversation.
+        if (completion.status === 'complete') {
+          let shouldExtractMemories = false
+          try {
+            shouldExtractMemories = await claimMemoryExtractionForTurn(user.id, conversationId, persistedUserMessage.id)
+          } catch (err) {
+            console.error('[MEMORY_TRIGGER_ERROR]', { type: err instanceof Error ? err.name : 'UnknownError' })
+          }
+
+          if (shouldExtractMemories) after(() =>
             db.message.findMany({
               where: {
                 conversationId,

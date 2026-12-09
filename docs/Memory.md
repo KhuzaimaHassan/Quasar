@@ -4,7 +4,7 @@ Quasar uses the last 30 messages as short-term conversation context and stores l
 
 ## Extraction and retrieval
 
-After a successful chat response, background extraction runs when the submitted history length is divisible by five (`messages.length % 5 === 0`). This still counts client request messages, not every fifth user turn. When triggered, extraction loads up to the latest 50 persisted user messages from the authenticated conversation; client-provided assistant messages are not accepted as evidence for user memories. The extractor asks for durable user facts in four categories:
+After a successful chat response, background extraction is eligible on every fifth persisted user turn in that conversation. The server counts only user rows in the authenticated conversation, ordered by creation time and ID; client request history length does not control the trigger. A transaction locks the user-message row and writes a trigger marker into its metadata, so concurrent completions or retries cannot claim extraction twice for that turn. Incomplete model responses do not trigger extraction. When claimed, extraction loads up to the latest 50 persisted user messages from the authenticated conversation; client-provided assistant messages are not accepted as evidence for user memories. The extractor asks for durable user facts in four categories:
 
 | Scope | Example key/value |
 |---|---|
@@ -55,4 +55,4 @@ For browser checks, use synthetic rows: add a manual value, edit an automatic va
 
 ## Privacy limits
 
-The extraction prompt instructs the model to skip credentials and other sensitive security data; this is a model instruction, not a deterministic secret detector. Users should not submit secrets for memorization. The storage error log records the error type without logging memory values or database parameters.
+The extraction prompt instructs the model to skip credentials and other sensitive security data; this is a model instruction, not a deterministic secret detector. Users should not submit secrets for memorization. A trigger marker records that extraction was scheduled for a turn; it does not guarantee successful extraction if the background model or database later fails. The storage error log records the error type without logging memory values or database parameters.
