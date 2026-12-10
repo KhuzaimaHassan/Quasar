@@ -3,6 +3,7 @@ import { google } from '@ai-sdk/google';
 import { z } from 'zod';
 import { BACKGROUND_MODEL_ID } from '@/lib/models';
 import { getMessageText } from '@/lib/chat-utils';
+import { isCredentialLikeMemory, redactCredentialLikeText } from '@/lib/memory-secret-filter';
 
 export type ExtractedFact = {
   scope: 'preference' | 'project' | 'style' | 'fact';
@@ -16,13 +17,20 @@ type MemorySourceMessage = {
   content: string;
 };
 
+export function buildSafeMemoryExtractionInput(recentMessages: MemorySourceMessage[]): string {
+  // Only direct user statements are eligible evidence; redact before the model sees them.
+  return recentMessages
+    .filter((message) => message.role === 'user')
+    .map((message) => redactCredentialLikeText(getMessageText(message)))
+    .filter((message) => message.trim().length > 0)
+    .map((message) => `user: ${message}`)
+    .join('\n');
+}
+
 export async function extractMemories(recentMessages: MemorySourceMessage[]): Promise<ExtractedFact[]> {
   try {
-    // Only direct user statements are eligible evidence for user memories.
-    const userMessages = recentMessages.filter((message) => message.role === 'user');
-    if (userMessages.length === 0) return [];
-
-    const chatHistory = userMessages.map((message) => `user: ${getMessageText(message)}`).join('\n');
+    const chatHistory = buildSafeMemoryExtractionInput(recentMessages);
+    if (!chatHistory) return [];
 
     const result = await generateObject({
       // We always use the server's default Google key for background extraction,
@@ -51,10 +59,10 @@ CRITICAL RULES:
       prompt: `Extract memories from the following chat history:\n\n${chatHistory}`,
     });
 
-    // Filter to facts with confidence > 0.6
-    return result.object.facts.filter(fact => fact.confidence > 0.6);
+    // Require confidence and reject credential-like outputs even after input redaction.
+    return result.object.facts.filter(fact => fact.confidence > 0.6 && !isCredentialLikeMemory(fact.key, fact.value));
   } catch (error) {
-    console.error('[MEMORY_EXTRACTION_ERROR] Failed to extract memories:', error);
+    console.error('[MEMORY_EXTRACTION_ERROR] Failed to extract memories:', { type: error instanceof Error ? error.name : 'UnknownError' });
     return []; // Return empty array on failure so it never crashes the app
   }
 }

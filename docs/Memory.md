@@ -13,7 +13,7 @@ After a successful chat response, background extraction is eligible on every fif
 | `style` | `comments: minimal` |
 | `fact` | `role: Data Engineer` |
 
-The extractor uses the server's `BACKGROUND_MODEL_ID` and Google key, never the user's BYOK key. Structured output is validated; confidence must be greater than 0.6 and at most 1. Empty keys/values and malformed facts are rejected before persistence. Extraction failure is logged and does not fail the completed chat.
+The extractor uses the server's `BACKGROUND_MODEL_ID` and Google key, never the user's BYOK key. Before the LLM call, recognizable credential patterns are redacted from the user-message copy sent for extraction; the persisted conversation remains unchanged. Structured output is validated; confidence must be greater than 0.6 and at most 1. Credential-like keys or values are filtered from model output and rejected again at the automatic memory storage boundary. Manual memory entry is unchanged. Extraction failure is logged by error type and does not fail the completed chat.
 
 At prompt construction, the API reads up to ten memories for the authenticated user with confidence at least 0.7, ordered by `lastUpdated` descending. An extracted fact between 0.6 and 0.7 can appear in Memory without entering the model prompt.
 
@@ -55,4 +55,4 @@ For browser checks, use synthetic rows: add a manual value, edit an automatic va
 
 ## Privacy limits
 
-The extraction prompt instructs the model to skip credentials and other sensitive security data; this is a model instruction, not a deterministic secret detector. Users should not submit secrets for memorization. A trigger marker records that extraction was scheduled for a turn; it does not guarantee successful extraction if the background model or database later fails. The storage error log records the error type without logging memory values or database parameters.
+The extraction prompt instructs the model to skip credentials and other sensitive security data. Deterministic checks also redact common credential formats before the extraction call and reject recognizable credential-like output before storage. Pattern checks cannot identify every secret format or sensitive personal detail, so users should not submit secrets for memorization. A trigger marker records that extraction was scheduled for a turn; it does not guarantee successful extraction if the background model or database later fails. Memory errors are logged by type without logging message text, memory values, or database parameters.

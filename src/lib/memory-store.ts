@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { db } from '@/lib/db';
 import { extractedMemorySchema, type CreateMemoryInput } from '@/lib/validations/memory';
 import type { ExtractedFact } from '@/lib/memory-extraction';
+import { isCredentialLikeMemory } from '@/lib/memory-secret-filter';
 
 type MemoryDatabase = Pick<typeof db, 'memory' | '$executeRaw'>;
 
@@ -23,6 +24,8 @@ export function updateManualMemory(userId: string, id: string, value: string, da
 
 export async function saveExtractedMemory(userId: string, input: ExtractedFact, database: MemoryDatabase = db) {
   const fact = extractedMemorySchema.parse(input);
+  // Keep this check at the storage boundary in case another caller bypasses extraction.
+  if (isCredentialLikeMemory(fact.key, fact.value)) return 0;
   // The conflict predicate is checked while PostgreSQL holds the row lock.
   // A read-then-upsert check would allow an in-flight extraction to undo an edit.
   return database.$executeRaw`
