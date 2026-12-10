@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PrismaClient } from '@prisma/client';
 import { saveExtractedMemory, saveManualMemory, updateManualMemory } from '@/lib/memory-store';
+import { buildSafeMemoryExtractionInput } from '@/lib/memory-extraction';
+import { isCredentialLikeMemory, redactCredentialLikeText } from '@/lib/memory-secret-filter';
 import { createMemorySchema, extractedMemorySchema, updateMemorySchema } from '@/lib/validations/memory';
 
 const fact = { scope: 'preference' as const, key: 'language', value: 'TypeScript', confidence: 0.9 };
@@ -30,6 +32,44 @@ test('invalid or low-confidence extracted memories never reach persistence', asy
     await assert.rejects(saveExtractedMemory('owner', input as typeof fact, database), { name: 'ZodError' });
     assert.equal(calls, 0);
   }
+});
+
+test('credential-like text is redacted before extraction while ordinary discussion remains', () => {
+  const secret = 'gsk_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  const text = `My preferred language is TypeScript. GROQ_API_KEY=${secret}. I write docs about API keys.`;
+  const redacted = redactCredentialLikeText(text);
+  assert.match(redacted, /preferred language is TypeScript/);
+  assert.match(redacted, /GROQ_API_KEY \[REDACTED CREDENTIAL\]/);
+  assert.match(redacted, /docs about API keys/);
+  assert.doesNotMatch(redacted, new RegExp(secret));
+  assert.equal(isCredentialLikeMemory('preferred_language', 'TypeScript'), false);
+  assert.equal(isCredentialLikeMemory('preferred_language', 'I write docs about API keys.'), false);
+
+  const safeInput = buildSafeMemoryExtractionInput([
+    { role: 'user', content: text },
+    { role: 'assistant', content: `A quoted secret: ${secret}` },
+  ]);
+  assert.match(safeInput, /preferred language is TypeScript/);
+  assert.doesNotMatch(safeInput, new RegExp(secret));
+  assert.doesNotMatch(safeInput, /A quoted secret/);
+});
+
+test('credential-like extracted memories never reach persistence', async () => {
+  for (const input of [
+    { ...fact, key: 'api_key', value: 'a user credential' },
+    { ...fact, key: 'provider_token', value: 'the token is private' },
+    { ...fact, value: 'gsk_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' },
+  ]) {
+    let calls = 0;
+    const database = { $executeRaw: () => { calls += 1; return Promise.resolve(1); } } as unknown as Parameters<typeof saveExtractedMemory>[2];
+    assert.equal(await saveExtractedMemory('owner', input, database), 0);
+    assert.equal(calls, 0);
+  }
+
+  let calls = 0;
+  const database = { $executeRaw: () => { calls += 1; return Promise.resolve(1); } } as unknown as Parameters<typeof saveExtractedMemory>[2];
+  assert.equal(await saveExtractedMemory('owner', fact, database), 1);
+  assert.equal(calls, 1);
 });
 
 function testDatabaseUrl() {
