@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { PrismaClient } from '@prisma/client'
-import { beginRetryGeneration, claimMemoryExtractionForTurn, setGenerationCitations, settleChatGeneration, stopChatGeneration } from '@/lib/chat-generation-store'
+import { beginRetryGeneration, claimMemoryExtractionForTurn, recordMemoryExtractionOutcome, setGenerationCitations, settleChatGeneration, stopChatGeneration } from '@/lib/chat-generation-store'
 import { stopChatSchema } from '@/lib/validations/chat-stop'
 import { classifyCompletion } from '@/lib/chat-completion'
 
@@ -70,6 +70,13 @@ test('PostgreSQL settles stop and late model callbacks once under ownership and 
       ])
       assert.equal(concurrentClaims.filter(Boolean).length, 1)
       assert.equal(await claimMemoryExtractionForTurn(owner.id, conversation.id, fifth.id, first), false)
+      assert.equal(await recordMemoryExtractionOutcome(owner.id, conversation.id, fifth.id, { status: 'completed', attempts: 3 }, first), true)
+      assert.equal(await recordMemoryExtractionOutcome(owner.id, conversation.id, fifth.id, { status: 'failed', attempts: 4, errorType: 'TimeoutError' }, second), false)
+      const completedMetadata = await first.message.findUniqueOrThrow({ where: { id: fifth.id } })
+      const completedTrigger = (completedMetadata.metadata as { memoryExtractionTrigger: { status: string; attempts: number; completedAt: string } }).memoryExtractionTrigger
+      assert.equal(completedTrigger.status, 'completed')
+      assert.equal(completedTrigger.attempts, 3)
+      assert.ok(completedTrigger.completedAt)
 
       const sixth = await first.message.create({ data: {
         conversationId: conversation.id, role: 'user', content: 'Turn 6',
@@ -82,6 +89,27 @@ test('PostgreSQL settles stop and late model callbacks once under ownership and 
         conversationId: foreignConversation.id, role: 'user', content: 'Foreign message',
       } })
       assert.equal(await claimMemoryExtractionForTurn(owner.id, foreignConversation.id, foreignMessage.id, first), false)
+
+      const failedConversation = await first.conversation.create({ data: { userId: owner.id, model: 'gemini-4-hydrogen' } })
+      const failedTurnIds: string[] = []
+      for (let index = 1; index <= 5; index++) {
+        const message = await first.message.create({ data: {
+          conversationId: failedConversation.id, role: 'user', content: `Failed extraction turn ${index}`,
+          createdAt: new Date(baseTime + 10_000 + index * 1_000),
+        } })
+        failedTurnIds.push(message.id)
+      }
+      const failedTriggerId = failedTurnIds[4]
+      assert.equal(await claimMemoryExtractionForTurn(owner.id, failedConversation.id, failedTriggerId, first), true)
+      assert.equal(await recordMemoryExtractionOutcome(owner.id, failedConversation.id, failedTriggerId, {
+        status: 'failed', attempts: 3, errorType: 'TimeoutError',
+      }, first), true)
+      const failedMetadata = await first.message.findUniqueOrThrow({ where: { id: failedTriggerId } })
+      const failedTrigger = (failedMetadata.metadata as { memoryExtractionTrigger: { status: string; attempts: number; errorType: string; failedAt: string } }).memoryExtractionTrigger
+      assert.equal(failedTrigger.status, 'failed')
+      assert.equal(failedTrigger.attempts, 3)
+      assert.equal(failedTrigger.errorType, 'TimeoutError')
+      assert.ok(failedTrigger.failedAt)
     })
 
     await t.test('a completed answer wins before Stop and is not overwritten', async () => {

@@ -13,7 +13,8 @@ import { chatRateLimiter } from '@/lib/rate-limit'
 import { RateLimitUnavailableError } from '@/lib/rate-limit-store'
 import { getGenerationErrorMessage } from '@/lib/generation-errors'
 import { createReplyRecorder } from '@/lib/chat-completion'
-import { beginRetryGeneration, claimMemoryExtractionForTurn, setGenerationCitations, settleChatGeneration } from '@/lib/chat-generation-store'
+import { beginRetryGeneration, claimMemoryExtractionForTurn, recordMemoryExtractionOutcome, setGenerationCitations, settleChatGeneration } from '@/lib/chat-generation-store'
+import { retryMemoryOperation } from '@/lib/memory-retry'
 import { chatMessagesSchema, canRetryMessage } from '@/lib/validations/chat'
 import { traceChatGeneration, sanitizeTraceMetadata } from '@/lib/langsmith'
 
@@ -238,8 +239,12 @@ export async function POST(req: Request) {
             console.error('[MEMORY_TRIGGER_ERROR]', { type: err instanceof Error ? err.name : 'UnknownError' })
           }
 
-          if (shouldExtractMemories) after(() =>
-            db.message.findMany({
+          if (shouldExtractMemories) after(async () => {
+            let attempts = 0
+            let status: 'completed' | 'failed' = 'completed'
+            let errorType: string | undefined
+
+            const messageResult = await retryMemoryOperation(() => db.message.findMany({
               where: {
                 conversationId,
                 role: 'user',
@@ -248,21 +253,39 @@ export async function POST(req: Request) {
               orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
               take: 50,
               select: { role: true, content: true },
-            })
-              .then((persistedUserMessages) => extractMemories(persistedUserMessages.reverse()))
-              .then(async (facts) => {
-                for (const fact of facts) {
-                  try {
-                    await saveExtractedMemory(user.id, fact)
-                  } catch (err) {
-                    console.error('[MEMORY_UPSERT_ERROR]', { type: err instanceof Error ? err.name : 'UnknownError' })
+            }))
+            attempts += messageResult.attempts
+
+            if (!messageResult.ok) {
+              status = 'failed'
+              errorType = messageResult.errorType
+            } else {
+              const extractionResult = await retryMemoryOperation(() => extractMemories(messageResult.value.reverse()))
+              attempts += extractionResult.attempts
+              if (!extractionResult.ok) {
+                status = 'failed'
+                errorType = extractionResult.errorType
+              } else {
+                // Retry each idempotent upsert separately so successful writes are not repeated.
+                for (const fact of extractionResult.value) {
+                  const saveResult = await retryMemoryOperation(() => saveExtractedMemory(user.id, fact))
+                  attempts += saveResult.attempts
+                  if (!saveResult.ok) {
+                    status = 'failed'
+                    errorType = saveResult.errorType
                   }
                 }
-              })
-              .catch((err) => {
-                console.error('[MEMORY_EXTRACTION_FATAL]', err)
-              })
-          )
+              }
+            }
+
+            if (status === 'failed') console.error('[MEMORY_EXTRACTION_FAILED]', { type: errorType, attempts })
+            const outcomeResult = await retryMemoryOperation(() =>
+              recordMemoryExtractionOutcome(user.id, conversationId, persistedUserMessage.id, { status, attempts, errorType })
+            )
+            if (!outcomeResult.ok) {
+              console.error('[MEMORY_OUTCOME_UPDATE_FAILED]', { type: outcomeResult.errorType, attempts: outcomeResult.attempts })
+            }
+          })
         }
 
         // Conversation auto-naming
