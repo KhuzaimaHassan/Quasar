@@ -6,6 +6,7 @@ import { PrismaClient } from '@prisma/client';
 import { saveExtractedMemory, saveManualMemory, updateManualMemory } from '@/lib/memory-store';
 import { buildSafeMemoryExtractionInput } from '@/lib/memory-extraction';
 import { isCredentialLikeMemory, redactCredentialLikeText } from '@/lib/memory-secret-filter';
+import { retryMemoryOperation } from '@/lib/memory-retry';
 import { createMemorySchema, extractedMemorySchema, updateMemorySchema } from '@/lib/validations/memory';
 
 const fact = { scope: 'preference' as const, key: 'language', value: 'TypeScript', confidence: 0.9 };
@@ -70,6 +71,37 @@ test('credential-like extracted memories never reach persistence', async () => {
   const database = { $executeRaw: () => { calls += 1; return Promise.resolve(1); } } as unknown as Parameters<typeof saveExtractedMemory>[2];
   assert.equal(await saveExtractedMemory('owner', fact, database), 1);
   assert.equal(calls, 1);
+});
+
+test('memory operations retry transient failures with bounded backoff and safe results', async () => {
+  let calls = 0;
+  const delays: number[] = [];
+  const recovered = await retryMemoryOperation(async () => {
+    calls += 1;
+    if (calls < 3) throw new TypeError('private request content');
+    return [];
+  }, { wait: async milliseconds => { delays.push(milliseconds); } });
+  assert.deepEqual(recovered, { ok: true, value: [], attempts: 3 });
+  assert.deepEqual(delays, [200, 400]);
+
+  calls = 0;
+  const badRequest = Object.assign(new Error('private provider detail'), { statusCode: 400 });
+  const notRetried = await retryMemoryOperation(async () => {
+    calls += 1;
+    throw badRequest;
+  }, { wait: async () => assert.fail('non-retryable failures must not wait') });
+  assert.deepEqual(notRetried, { ok: false, errorType: 'Error', attempts: 1 });
+  assert.equal(calls, 1);
+  assert.doesNotMatch(JSON.stringify(notRetried), /private provider detail/);
+
+  calls = 0;
+  const exhausted = await retryMemoryOperation(async () => {
+    calls += 1;
+    throw new TypeError('private request content');
+  }, { wait: async () => undefined });
+  assert.deepEqual(exhausted, { ok: false, errorType: 'TypeError', attempts: 3 });
+  assert.equal(calls, 3);
+  assert.doesNotMatch(JSON.stringify(exhausted), /private request content/);
 });
 
 function testDatabaseUrl() {

@@ -68,7 +68,45 @@ export async function claimMemoryExtractionForTurn(
 
     await tx.message.update({
       where: { id: message.id },
-      data: { metadata: { ...metadata, memoryExtractionTrigger: { turnNumber } } as Prisma.InputJsonObject },
+      data: { metadata: { ...metadata, memoryExtractionTrigger: { turnNumber, status: 'processing', attempts: 0 } } as Prisma.InputJsonObject },
+    })
+    return true
+  })
+}
+
+export async function recordMemoryExtractionOutcome(
+  userId: string,
+  conversationId: string,
+  messageId: string,
+  outcome: { status: 'completed' | 'failed'; attempts: number; errorType?: string },
+  database = db,
+) {
+  return database.$transaction(async tx => {
+    const rows = await tx.$queryRaw<{ id: string; metadata: Prisma.JsonValue }[]>`
+      SELECT m."id", m."metadata"
+      FROM "messages" m
+      JOIN "conversations" c ON c."id" = m."conversationId"
+      WHERE m."id" = ${messageId} AND m."conversationId" = ${conversationId}
+        AND m."role" = 'user' AND c."userId" = ${userId}
+      FOR UPDATE OF m
+    `
+    const message = rows[0]
+    if (!message) return false
+
+    const metadata = record(message.metadata)
+    const trigger = record(metadata.memoryExtractionTrigger ?? null)
+    if (trigger.status !== 'processing') return false
+
+    const memoryExtractionTrigger: Prisma.InputJsonObject = {
+      ...trigger,
+      status: outcome.status,
+      attempts: outcome.attempts,
+      ...(outcome.status === 'completed' ? { completedAt: new Date().toISOString() } : { failedAt: new Date().toISOString() }),
+      ...(outcome.errorType ? { errorType: outcome.errorType } : {}),
+    }
+    await tx.message.update({
+      where: { id: message.id },
+      data: { metadata: { ...metadata, memoryExtractionTrigger } as Prisma.InputJsonObject },
     })
     return true
   })
