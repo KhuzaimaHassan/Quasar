@@ -45,6 +45,9 @@ INTERNAL_SERVICE_SECRET=...
 # AI providers
 GOOGLE_GENERATIVE_AI_API_KEY=AIza...
 
+# Vercel Cron authentication for stale memory-job recovery
+CRON_SECRET=...
+
 # Supabase
 NEXT_PUBLIC_SUPABASE_URL=https://...supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJ...
@@ -253,6 +256,8 @@ The backend is deployed using Render's Infrastructure-as-Code (IaC) with `render
 4. **Cold starts and request bounds**: Render's free instance can sleep while idle. Retrieval uses a bounded request and may gracefully continue without document context if the backend is unavailable. Ingestion uses one 150-second upstream deadline within the configured 180-second Vercel function budget; there are no automatic ingestion retries. Manual retry is available in Documents.
 
 Vercel deployment is automatic — Vercel's GitHub integration handles it. No extra workflow needed for the frontend.
+
+`vercel.json` schedules `/api/cron/memory-recovery` daily. Set a strong `CRON_SECRET` in Vercel Production; Vercel sends it as a Bearer authorization header for cron invocations. The endpoint rejects requests without the matching secret. Local deployments do not run Vercel Cron automatically. On Vercel Hobby, daily scheduling is the supported cadence; stale processing jobs become eligible after 15 minutes but may wait until the next scheduled invocation to be reclaimed.
 
 ---
 
