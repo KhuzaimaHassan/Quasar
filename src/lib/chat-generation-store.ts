@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client'
 import { db } from './db'
 import { classifyCompletion, type SavedReply } from './chat-completion'
+import { randomUUID } from 'node:crypto'
 
 type Identity = { userId: string; conversationId: string; generationId: string }
 type JsonRecord = Prisma.JsonObject
@@ -50,10 +51,10 @@ export async function claimMemoryExtractionForTurn(
       FOR UPDATE OF m
     `
     const message = rows[0]
-    if (!message) return false
+    if (!message) return false as const
 
     const metadata = record(message.metadata)
-    if (metadata.memoryExtractionTrigger) return false
+    if (metadata.memoryExtractionTrigger) return false as const
 
     const counts = await tx.$queryRaw<{ count: bigint }[]>`
       SELECT COUNT(*) AS count
@@ -64,13 +65,95 @@ export async function claimMemoryExtractionForTurn(
         AND (candidate."createdAt", candidate."id") <= (${message.createdAt}, ${message.id})
     `
     const turnNumber = Number(counts[0]?.count ?? 0)
-    if (turnNumber === 0 || turnNumber % 5 !== 0) return false
+    if (turnNumber === 0 || turnNumber % 5 !== 0) return false as const
+
+    const leaseId = randomUUID()
 
     await tx.message.update({
       where: { id: message.id },
-      data: { metadata: { ...metadata, memoryExtractionTrigger: { turnNumber, status: 'processing', attempts: 0 } } as Prisma.InputJsonObject },
+      data: { metadata: { ...metadata, memoryExtractionTrigger: { turnNumber, status: 'processing', attempts: 0, recoveryAttempts: 0, leaseId, startedAt: new Date().toISOString() } } as Prisma.InputJsonObject },
     })
-    return true
+    return leaseId
+  })
+}
+
+export type StaleMemoryExtractionJob = { messageId: string; conversationId: string; userId: string; leaseId: string }
+
+/** Reclaim expired processing leases; SKIP LOCKED ensures one worker wins each row. */
+export async function claimStaleMemoryExtractionJobs(
+  options: { olderThan: Date; limit?: number; maxRecoveryAttempts?: number }, database = db,
+): Promise<StaleMemoryExtractionJob[]> {
+  const limit = Math.min(Math.max(options.limit ?? 20, 1), 100)
+  const maxAttempts = Math.max(options.maxRecoveryAttempts ?? 5, 1)
+  return database.$queryRaw<StaleMemoryExtractionJob[]>`
+    WITH candidates AS (
+      SELECT m."id", m."conversationId", c."userId", m."metadata"
+      FROM "messages" m
+      JOIN "conversations" c ON c."id" = m."conversationId"
+      WHERE m."role" = 'user'
+        AND m."metadata"->'memoryExtractionTrigger'->>'status' = 'processing'
+        AND (
+          m."metadata"->'memoryExtractionTrigger'->>'startedAt' IS NULL
+          OR (m."metadata"->'memoryExtractionTrigger'->>'startedAt')::timestamptz < ${options.olderThan}
+        )
+        AND COALESCE((m."metadata"->'memoryExtractionTrigger'->>'recoveryAttempts')::int, 0) < ${maxAttempts}
+      ORDER BY m."createdAt" ASC, m."id" ASC
+      FOR UPDATE OF m SKIP LOCKED
+      LIMIT ${limit}
+    ), claimed AS (
+      UPDATE "messages" m
+      SET "metadata" = jsonb_set(
+        candidates."metadata",
+        '{memoryExtractionTrigger}',
+        candidates."metadata"->'memoryExtractionTrigger' || jsonb_build_object(
+          'leaseId', gen_random_uuid()::text,
+          'startedAt', NOW()::text,
+          'recoveryAttempts', COALESCE((candidates."metadata"->'memoryExtractionTrigger'->>'recoveryAttempts')::int, 0) + 1
+        )
+      )
+      FROM candidates
+      WHERE m."id" = candidates."id"
+      RETURNING m."id" AS "messageId", m."conversationId", candidates."userId",
+        m."metadata"->'memoryExtractionTrigger'->>'leaseId' AS "leaseId"
+    )
+    SELECT * FROM claimed
+  `
+}
+
+export async function failExhaustedMemoryExtractionJobs(
+  olderThan: Date, maxRecoveryAttempts = 5, database = db,
+) {
+  return database.$transaction(async tx => {
+    const rows = await tx.$queryRaw<{ id: string; metadata: Prisma.JsonValue }[]>`
+      SELECT m."id", m."metadata"
+      FROM "messages" m
+      WHERE m."role" = 'user'
+        AND m."metadata"->'memoryExtractionTrigger'->>'status' = 'processing'
+        AND (m."metadata"->'memoryExtractionTrigger'->>'startedAt' IS NULL
+          OR (m."metadata"->'memoryExtractionTrigger'->>'startedAt')::timestamptz < ${olderThan})
+        AND COALESCE((m."metadata"->'memoryExtractionTrigger'->>'recoveryAttempts')::int, 0) >= ${maxRecoveryAttempts}
+      ORDER BY m."createdAt" ASC, m."id" ASC
+      FOR UPDATE OF m SKIP LOCKED
+    `
+
+    for (const row of rows) {
+      const metadata = record(row.metadata)
+      const trigger = record(metadata.memoryExtractionTrigger ?? null)
+      const { leaseId: _leaseId, ...triggerWithoutLease } = trigger
+      await tx.message.update({
+        where: { id: row.id },
+        data: { metadata: {
+          ...metadata,
+          memoryExtractionTrigger: {
+            ...triggerWithoutLease,
+            status: 'failed',
+            errorType: 'RecoveryAttemptsExhausted',
+            failedAt: new Date().toISOString(),
+          },
+        } as Prisma.InputJsonObject },
+      })
+    }
+    return rows.length
   })
 }
 
@@ -78,6 +161,7 @@ export async function recordMemoryExtractionOutcome(
   userId: string,
   conversationId: string,
   messageId: string,
+  leaseId: string,
   outcome: { status: 'completed' | 'failed'; attempts: number; errorType?: string },
   database = db,
 ) {
@@ -95,7 +179,7 @@ export async function recordMemoryExtractionOutcome(
 
     const metadata = record(message.metadata)
     const trigger = record(metadata.memoryExtractionTrigger ?? null)
-    if (trigger.status !== 'processing') return false
+    if (trigger.status !== 'processing' || trigger.leaseId !== leaseId) return false
 
     const memoryExtractionTrigger: Prisma.InputJsonObject = {
       ...trigger,

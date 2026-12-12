@@ -5,16 +5,14 @@ import { streamText, createUIMessageStreamResponse, toUIMessageStream, generateT
 import { google } from '@ai-sdk/google'
 import { convertToModelMessages } from '@/lib/chat-utils'
 import { retrieveContext, buildSystemPrompt, resolveCitations } from '@/lib/rag'
-import { extractMemories } from '@/lib/memory-extraction'
-import { saveExtractedMemory } from '@/lib/memory-store'
 import { BACKGROUND_MODEL_ID, MODEL_CATALOG, resolveModelId } from '@/lib/models'
 import { decrypt } from '@/lib/encryption'
 import { chatRateLimiter } from '@/lib/rate-limit'
 import { RateLimitUnavailableError } from '@/lib/rate-limit-store'
 import { getGenerationErrorMessage } from '@/lib/generation-errors'
 import { createReplyRecorder } from '@/lib/chat-completion'
-import { beginRetryGeneration, claimMemoryExtractionForTurn, recordMemoryExtractionOutcome, setGenerationCitations, settleChatGeneration } from '@/lib/chat-generation-store'
-import { retryMemoryOperation } from '@/lib/memory-retry'
+import { beginRetryGeneration, claimMemoryExtractionForTurn, setGenerationCitations, settleChatGeneration } from '@/lib/chat-generation-store'
+import { processMemoryExtractionJob } from '@/lib/memory-job'
 import { chatMessagesSchema, canRetryMessage } from '@/lib/validations/chat'
 import { traceChatGeneration, sanitizeTraceMetadata } from '@/lib/langsmith'
 
@@ -232,60 +230,21 @@ export async function POST(req: Request) {
         // Trigger on every fifth persisted user turn, once per turn. Client history
         // length is untrusted and can differ from the server's saved conversation.
         if (completion.status === 'complete') {
-          let shouldExtractMemories = false
+          let memoryLeaseId: string | false = false
           try {
-            shouldExtractMemories = await claimMemoryExtractionForTurn(user.id, conversationId, persistedUserMessage.id)
+            memoryLeaseId = await claimMemoryExtractionForTurn(user.id, conversationId, persistedUserMessage.id)
           } catch (err) {
             console.error('[MEMORY_TRIGGER_ERROR]', { type: err instanceof Error ? err.name : 'UnknownError' })
           }
 
-          if (shouldExtractMemories) after(async () => {
-            let attempts = 0
-            let status: 'completed' | 'failed' = 'completed'
-            let errorType: string | undefined
-
-            const messageResult = await retryMemoryOperation(() => db.message.findMany({
-              where: {
-                conversationId,
-                role: 'user',
-                conversation: { is: { userId: user.id } },
-              },
-              orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-              take: 50,
-              select: { role: true, content: true },
-            }))
-            attempts += messageResult.attempts
-
-            if (!messageResult.ok) {
-              status = 'failed'
-              errorType = messageResult.errorType
-            } else {
-              const extractionResult = await retryMemoryOperation(() => extractMemories(messageResult.value.reverse()))
-              attempts += extractionResult.attempts
-              if (!extractionResult.ok) {
-                status = 'failed'
-                errorType = extractionResult.errorType
-              } else {
-                // Retry each idempotent upsert separately so successful writes are not repeated.
-                for (const fact of extractionResult.value) {
-                  const saveResult = await retryMemoryOperation(() => saveExtractedMemory(user.id, fact))
-                  attempts += saveResult.attempts
-                  if (!saveResult.ok) {
-                    status = 'failed'
-                    errorType = saveResult.errorType
-                  }
-                }
-              }
-            }
-
-            if (status === 'failed') console.error('[MEMORY_EXTRACTION_FAILED]', { type: errorType, attempts })
-            const outcomeResult = await retryMemoryOperation(() =>
-              recordMemoryExtractionOutcome(user.id, conversationId, persistedUserMessage.id, { status, attempts, errorType })
-            )
-            if (!outcomeResult.ok) {
-              console.error('[MEMORY_OUTCOME_UPDATE_FAILED]', { type: outcomeResult.errorType, attempts: outcomeResult.attempts })
-            }
-          })
+          if (memoryLeaseId) after(() => processMemoryExtractionJob({
+            userId: user.id,
+            conversationId,
+            messageId: persistedUserMessage.id,
+            leaseId: memoryLeaseId,
+          }).catch((err) => {
+            console.error('[MEMORY_JOB_FATAL]', { type: err instanceof Error ? err.name : 'UnknownError' })
+          }))
         }
 
         // Conversation auto-naming

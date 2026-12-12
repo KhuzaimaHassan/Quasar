@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { PrismaClient } from '@prisma/client'
-import { beginRetryGeneration, claimMemoryExtractionForTurn, recordMemoryExtractionOutcome, setGenerationCitations, settleChatGeneration, stopChatGeneration } from '@/lib/chat-generation-store'
+import { beginRetryGeneration, claimMemoryExtractionForTurn, claimStaleMemoryExtractionJobs, failExhaustedMemoryExtractionJobs, recordMemoryExtractionOutcome, setGenerationCitations, settleChatGeneration, stopChatGeneration } from '@/lib/chat-generation-store'
 import { stopChatSchema } from '@/lib/validations/chat-stop'
 import { classifyCompletion } from '@/lib/chat-completion'
 
@@ -69,14 +69,24 @@ test('PostgreSQL settles stop and late model callbacks once under ownership and 
         claimMemoryExtractionForTurn(owner.id, conversation.id, fifth.id, second),
       ])
       assert.equal(concurrentClaims.filter(Boolean).length, 1)
+      const fifthLeaseId = concurrentClaims.find(Boolean) as string
       assert.equal(await claimMemoryExtractionForTurn(owner.id, conversation.id, fifth.id, first), false)
-      assert.equal(await recordMemoryExtractionOutcome(owner.id, conversation.id, fifth.id, { status: 'completed', attempts: 3 }, first), true)
-      assert.equal(await recordMemoryExtractionOutcome(owner.id, conversation.id, fifth.id, { status: 'failed', attempts: 4, errorType: 'TimeoutError' }, second), false)
+      assert.equal(await recordMemoryExtractionOutcome(owner.id, conversation.id, fifth.id, fifthLeaseId, { status: 'completed', attempts: 3 }, first), true)
+      assert.equal(await recordMemoryExtractionOutcome(owner.id, conversation.id, fifth.id, fifthLeaseId, { status: 'failed', attempts: 4, errorType: 'TimeoutError' }, second), false)
       const completedMetadata = await first.message.findUniqueOrThrow({ where: { id: fifth.id } })
       const completedTrigger = (completedMetadata.metadata as { memoryExtractionTrigger: { status: string; attempts: number; completedAt: string } }).memoryExtractionTrigger
       assert.equal(completedTrigger.status, 'completed')
       assert.equal(completedTrigger.attempts, 3)
       assert.ok(completedTrigger.completedAt)
+      const emptySuccess = await first.message.create({ data: {
+        conversationId: conversation.id,
+        role: 'user',
+        content: 'Empty extraction is still completed',
+        metadata: { memoryExtractionTrigger: { turnNumber: 10, status: 'processing', leaseId: 'empty-lease' } },
+      } })
+      assert.equal(await recordMemoryExtractionOutcome(owner.id, conversation.id, emptySuccess.id, 'empty-lease', {
+        status: 'completed', attempts: 1,
+      }, first), true)
 
       const sixth = await first.message.create({ data: {
         conversationId: conversation.id, role: 'user', content: 'Turn 6',
@@ -100,8 +110,9 @@ test('PostgreSQL settles stop and late model callbacks once under ownership and 
         failedTurnIds.push(message.id)
       }
       const failedTriggerId = failedTurnIds[4]
-      assert.equal(await claimMemoryExtractionForTurn(owner.id, failedConversation.id, failedTriggerId, first), true)
-      assert.equal(await recordMemoryExtractionOutcome(owner.id, failedConversation.id, failedTriggerId, {
+      const initialLeaseId = await claimMemoryExtractionForTurn(owner.id, failedConversation.id, failedTriggerId, first)
+      assert.ok(initialLeaseId)
+      assert.equal(await recordMemoryExtractionOutcome(owner.id, failedConversation.id, failedTriggerId, initialLeaseId, {
         status: 'failed', attempts: 3, errorType: 'TimeoutError',
       }, first), true)
       const failedMetadata = await first.message.findUniqueOrThrow({ where: { id: failedTriggerId } })
@@ -110,6 +121,45 @@ test('PostgreSQL settles stop and late model callbacks once under ownership and 
       assert.equal(failedTrigger.attempts, 3)
       assert.equal(failedTrigger.errorType, 'TimeoutError')
       assert.ok(failedTrigger.failedAt)
+
+      const recoveryConversation = await first.conversation.create({ data: { userId: owner.id, model: 'gemini-4-hydrogen' } })
+      const recoveryMessage = await first.message.create({ data: {
+        conversationId: recoveryConversation.id,
+        role: 'user',
+        content: 'Durable recovery synthetic message',
+        metadata: { memoryExtractionTrigger: {
+          turnNumber: 5, status: 'processing', attempts: 0, recoveryAttempts: 0,
+          leaseId: 'expired-lease', startedAt: new Date(Date.now() - 60_000).toISOString(),
+        } },
+      } })
+      const recoveryClaims = await Promise.all([
+        claimStaleMemoryExtractionJobs({ olderThan: new Date(Date.now() - 30_000), limit: 10 }, first),
+        claimStaleMemoryExtractionJobs({ olderThan: new Date(Date.now() - 30_000), limit: 10 }, second),
+      ])
+      const claimedJobs = recoveryClaims.flat().filter(job => job.messageId === recoveryMessage.id)
+      assert.equal(claimedJobs.length, 1)
+      assert.notEqual(claimedJobs[0].leaseId, 'expired-lease')
+      assert.equal(await recordMemoryExtractionOutcome(owner.id, recoveryConversation.id, recoveryMessage.id, 'expired-lease', {
+        status: 'completed', attempts: 1,
+      }, first), false)
+      assert.equal(await recordMemoryExtractionOutcome(owner.id, recoveryConversation.id, recoveryMessage.id, claimedJobs[0].leaseId, {
+        status: 'completed', attempts: 1,
+      }, second), true)
+
+      const exhaustedConversation = await first.conversation.create({ data: { userId: owner.id, model: 'gemini-4-hydrogen' } })
+      const exhaustedMessage = await first.message.create({ data: {
+        conversationId: exhaustedConversation.id,
+        role: 'user',
+        content: 'Exhausted synthetic message',
+        metadata: { memoryExtractionTrigger: {
+          turnNumber: 5, status: 'processing', recoveryAttempts: 5,
+          startedAt: new Date(Date.now() - 60_000).toISOString(), leaseId: 'exhausted-lease',
+        } },
+      } })
+      assert.equal(Number(await failExhaustedMemoryExtractionJobs(new Date(Date.now() - 30_000), 5, first)), 1)
+      const exhaustedMetadata = await first.message.findUniqueOrThrow({ where: { id: exhaustedMessage.id } })
+      assert.equal((exhaustedMetadata.metadata as { memoryExtractionTrigger: { status: string; errorType: string } }).memoryExtractionTrigger.status, 'failed')
+      assert.equal((exhaustedMetadata.metadata as { memoryExtractionTrigger: { status: string; errorType: string } }).memoryExtractionTrigger.errorType, 'RecoveryAttemptsExhausted')
     })
 
     await t.test('a completed answer wins before Stop and is not overwritten', async () => {
