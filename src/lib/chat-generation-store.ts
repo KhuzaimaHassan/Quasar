@@ -123,20 +123,38 @@ export async function claimStaleMemoryExtractionJobs(
 export async function failExhaustedMemoryExtractionJobs(
   olderThan: Date, maxRecoveryAttempts = 5, database = db,
 ) {
-  return database.$executeRaw`
-    UPDATE "messages" m
-    SET "metadata" = jsonb_set(
-      m."metadata", '{memoryExtractionTrigger}',
-      (m."metadata"->'memoryExtractionTrigger' - 'leaseId'::text) || jsonb_build_object(
-        'status', 'failed', 'errorType', 'RecoveryAttemptsExhausted', 'failedAt', NOW()::text
-      )
-    )
-    WHERE m."role" = 'user'
-      AND m."metadata"->'memoryExtractionTrigger'->>'status' = 'processing'
-      AND (m."metadata"->'memoryExtractionTrigger'->>'startedAt' IS NULL
-        OR (m."metadata"->'memoryExtractionTrigger'->>'startedAt')::timestamptz < ${olderThan})
-      AND COALESCE((m."metadata"->'memoryExtractionTrigger'->>'recoveryAttempts')::int, 0) >= ${maxRecoveryAttempts}
-  `
+  return database.$transaction(async tx => {
+    const rows = await tx.$queryRaw<{ id: string; metadata: Prisma.JsonValue }[]>`
+      SELECT m."id", m."metadata"
+      FROM "messages" m
+      WHERE m."role" = 'user'
+        AND m."metadata"->'memoryExtractionTrigger'->>'status' = 'processing'
+        AND (m."metadata"->'memoryExtractionTrigger'->>'startedAt' IS NULL
+          OR (m."metadata"->'memoryExtractionTrigger'->>'startedAt')::timestamptz < ${olderThan})
+        AND COALESCE((m."metadata"->'memoryExtractionTrigger'->>'recoveryAttempts')::int, 0) >= ${maxRecoveryAttempts}
+      ORDER BY m."createdAt" ASC, m."id" ASC
+      FOR UPDATE OF m SKIP LOCKED
+    `
+
+    for (const row of rows) {
+      const metadata = record(row.metadata)
+      const trigger = record(metadata.memoryExtractionTrigger ?? null)
+      const { leaseId: _leaseId, ...triggerWithoutLease } = trigger
+      await tx.message.update({
+        where: { id: row.id },
+        data: { metadata: {
+          ...metadata,
+          memoryExtractionTrigger: {
+            ...triggerWithoutLease,
+            status: 'failed',
+            errorType: 'RecoveryAttemptsExhausted',
+            failedAt: new Date().toISOString(),
+          },
+        } as Prisma.InputJsonObject },
+      })
+    }
+    return rows.length
+  })
 }
 
 export async function recordMemoryExtractionOutcome(
