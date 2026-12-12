@@ -127,7 +127,7 @@ export async function failExhaustedMemoryExtractionJobs(
     UPDATE "messages" m
     SET "metadata" = jsonb_set(
       m."metadata", '{memoryExtractionTrigger}',
-      (m."metadata"->'memoryExtractionTrigger' - 'leaseId') || jsonb_build_object(
+      (m."metadata"->'memoryExtractionTrigger' - 'leaseId'::text) || jsonb_build_object(
         'status', 'failed', 'errorType', 'RecoveryAttemptsExhausted', 'failedAt', NOW()::text
       )
     )
