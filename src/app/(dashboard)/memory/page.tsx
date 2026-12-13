@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Brain, Plus, Trash2, Edit2, Check, X, Loader2, AlertCircle } from "lucide-react";
+import { Brain, Plus, Trash2, Edit2, Check, X, Loader2, AlertCircle, RefreshCw } from "lucide-react";
 import { PageHeader, EmptyState } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,7 +17,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { useMemories, useCreateMemory, useUpdateMemory, useDeleteMemory, useClearMemories } from "@/lib/queries/memory";
+import { useMemories, useCreateMemory, useUpdateMemory, useDeleteMemory, useClearMemories, useMemoryExtractionJobs, useRetryMemoryExtractionJob } from "@/lib/queries/memory";
 import { Memory } from "@prisma/client";
 
 function MemoryRow({ memory }: { memory: Memory }) {
@@ -164,6 +164,42 @@ function MemorySection({ title, description, memories }: { title: string, descri
   );
 }
 
+function ExtractionJobs() {
+  const { data: jobs, isLoading, error } = useMemoryExtractionJobs();
+  const { mutate: retryJob, variables: retryingId, isPending } = useRetryMemoryExtractionJob();
+  return (
+    <section className="flex flex-col gap-3">
+      <div>
+        <h2 className="text-lg font-semibold">Automatic extraction</h2>
+        <p className="text-sm text-muted-foreground">Recent extraction status. Chat messages and extracted values are never shown here.</p>
+      </div>
+      <div className="border rounded-lg bg-card divide-y">
+        {isLoading ? <p className="p-4 text-sm text-muted-foreground">Loading extraction status…</p> : null}
+        {error ? <p role="alert" className="p-4 text-sm text-destructive">Could not load extraction status.</p> : null}
+        {!isLoading && !error && !jobs?.length ? <p className="p-4 text-sm text-muted-foreground">No automatic extraction runs yet.</p> : null}
+        {jobs?.map(job => (
+          <div key={job.messageId} className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="min-w-0">
+              <p className="text-sm font-medium">User turn {job.turnNumber} · {new Date(job.createdAt).toLocaleString()}</p>
+              <p className="text-sm text-muted-foreground">
+                {job.status === 'processing' ? 'Processing' : job.status === 'completed' ? 'Completed' : 'Failed'}
+                {job.status === 'failed' && job.errorType ? ` · ${job.errorType}` : ''}
+              </p>
+            </div>
+            {job.status === 'failed' && job.manualRetries < 1 ? (
+              <Button size="sm" variant="outline" onClick={() => retryJob(job.messageId)} disabled={isPending}>
+                {isPending && retryingId === job.messageId ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
+                Retry once
+              </Button>
+            ) : null}
+            {job.status === 'failed' && job.manualRetries >= 1 ? <span className="text-xs text-muted-foreground">Retry used</span> : null}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export default function MemoryPage() {
   const { data: memories, isLoading, error } = useMemories();
   const { mutate: clearMemories, isPending: isClearing } = useClearMemories();
@@ -240,6 +276,7 @@ export default function MemoryPage() {
 
       <div className="flex flex-col gap-8 pb-10">
         <AddMemoryForm />
+        <ExtractionJobs />
         <p className="text-sm text-muted-foreground">
           Memories you add or edit are protected from automatic updates. Existing memories are protected too.
         </p>

@@ -79,6 +79,84 @@ export async function claimMemoryExtractionForTurn(
 
 export type StaleMemoryExtractionJob = { messageId: string; conversationId: string; userId: string; leaseId: string }
 
+export type MemoryExtractionJobStatus = {
+  messageId: string
+  conversationId: string
+  createdAt: Date
+  turnNumber: number
+  status: 'processing' | 'completed' | 'failed'
+  attempts: number
+  recoveryAttempts: number
+  manualRetries: number
+  errorType?: string
+}
+
+/** Return only safe status metadata for jobs in this user's conversations. */
+export async function listMemoryExtractionJobs(userId: string, limit = 20, database = db): Promise<MemoryExtractionJobStatus[]> {
+  const boundedLimit = Math.min(Math.max(limit, 1), 50)
+  const rows = await database.$queryRaw<{ messageId: string; conversationId: string; createdAt: Date; trigger: Prisma.JsonValue }[]>`
+    SELECT m."id" AS "messageId", m."conversationId", m."createdAt",
+      m."metadata"->'memoryExtractionTrigger' AS trigger
+    FROM "messages" m
+    JOIN "conversations" c ON c."id" = m."conversationId"
+    WHERE c."userId" = ${userId} AND m."role" = 'user'
+      AND m."metadata" ? 'memoryExtractionTrigger'
+    ORDER BY m."createdAt" DESC, m."id" DESC
+    LIMIT ${boundedLimit}
+  `
+  return rows.flatMap(row => {
+    const trigger = record(row.trigger)
+    if (trigger.status !== 'processing' && trigger.status !== 'completed' && trigger.status !== 'failed') return []
+    return [{
+      messageId: row.messageId,
+      conversationId: row.conversationId,
+      createdAt: row.createdAt,
+      turnNumber: typeof trigger.turnNumber === 'number' ? trigger.turnNumber : 0,
+      status: trigger.status,
+      attempts: typeof trigger.attempts === 'number' ? trigger.attempts : 0,
+      recoveryAttempts: typeof trigger.recoveryAttempts === 'number' ? trigger.recoveryAttempts : 0,
+      manualRetries: typeof trigger.manualRetries === 'number' ? trigger.manualRetries : 0,
+      ...(typeof trigger.errorType === 'string' ? { errorType: trigger.errorType } : {}),
+    }]
+  })
+}
+
+/** Atomically admit one manual retry for a terminal failure owned by the caller. */
+export async function claimManualMemoryExtractionRetry(userId: string, messageId: string, database = db): Promise<StaleMemoryExtractionJob | null> {
+  return database.$transaction(async tx => {
+    const rows = await tx.$queryRaw<{ id: string; conversationId: string; metadata: Prisma.JsonValue }[]>`
+      SELECT m."id", m."conversationId", m."metadata"
+      FROM "messages" m JOIN "conversations" c ON c."id" = m."conversationId"
+      WHERE m."id" = ${messageId} AND m."role" = 'user' AND c."userId" = ${userId}
+      FOR UPDATE OF m
+    `
+    const message = rows[0]
+    if (!message) return null
+    const metadata = record(message.metadata)
+    const trigger = record(metadata.memoryExtractionTrigger ?? null)
+    const manualRetries = typeof trigger.manualRetries === 'number' ? trigger.manualRetries : 0
+    if (trigger.status !== 'failed' || manualRetries >= 1) return null
+    const leaseId = randomUUID()
+    await tx.message.update({
+      where: { id: message.id },
+      data: { metadata: {
+        ...metadata,
+        memoryExtractionTrigger: {
+          ...trigger,
+          status: 'processing',
+          manualRetries: manualRetries + 1,
+          recoveryAttempts: 0,
+          leaseId,
+          startedAt: new Date().toISOString(),
+          errorType: null,
+          failedAt: null,
+        },
+      } as Prisma.InputJsonObject },
+    })
+    return { messageId: message.id, conversationId: message.conversationId, userId, leaseId }
+  })
+}
+
 /** Reclaim expired processing leases; SKIP LOCKED ensures one worker wins each row. */
 export async function claimStaleMemoryExtractionJobs(
   options: { olderThan: Date; limit?: number; maxRecoveryAttempts?: number }, database = db,
