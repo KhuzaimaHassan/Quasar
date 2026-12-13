@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { PrismaClient } from '@prisma/client'
-import { beginRetryGeneration, claimMemoryExtractionForTurn, claimStaleMemoryExtractionJobs, failExhaustedMemoryExtractionJobs, recordMemoryExtractionOutcome, setGenerationCitations, settleChatGeneration, stopChatGeneration } from '@/lib/chat-generation-store'
+import { beginRetryGeneration, claimManualMemoryExtractionRetry, claimMemoryExtractionForTurn, claimStaleMemoryExtractionJobs, failExhaustedMemoryExtractionJobs, listMemoryExtractionJobs, recordMemoryExtractionOutcome, setGenerationCitations, settleChatGeneration, stopChatGeneration } from '@/lib/chat-generation-store'
 import { stopChatSchema } from '@/lib/validations/chat-stop'
 import { classifyCompletion } from '@/lib/chat-completion'
 
@@ -121,6 +121,23 @@ test('PostgreSQL settles stop and late model callbacks once under ownership and 
       assert.equal(failedTrigger.attempts, 3)
       assert.equal(failedTrigger.errorType, 'TimeoutError')
       assert.ok(failedTrigger.failedAt)
+
+      const safeJobs = await listMemoryExtractionJobs(owner.id, 50, first)
+      const listedFailure = safeJobs.find(job => job.messageId === failedTriggerId)
+      assert.equal(listedFailure?.status, 'failed')
+      assert.equal('content' in (listedFailure ?? {}), false)
+      assert.equal((await listMemoryExtractionJobs(foreign.id, 50, first)).some(job => job.messageId === failedTriggerId), false)
+      assert.equal(await claimManualMemoryExtractionRetry(foreign.id, failedTriggerId, second), null)
+      const manualClaims = await Promise.all([
+        claimManualMemoryExtractionRetry(owner.id, failedTriggerId, first),
+        claimManualMemoryExtractionRetry(owner.id, failedTriggerId, second),
+      ])
+      assert.equal(manualClaims.filter(Boolean).length, 1)
+      const manualJob = manualClaims.find(Boolean)!
+      assert.equal(await recordMemoryExtractionOutcome(owner.id, failedConversation.id, failedTriggerId, manualJob.leaseId, {
+        status: 'completed', attempts: 2,
+      }, first), true)
+      assert.equal(await claimManualMemoryExtractionRetry(owner.id, failedTriggerId, first), null)
 
       const recoveryConversation = await first.conversation.create({ data: { userId: owner.id, model: 'gemini-4-hydrogen' } })
       const recoveryMessage = await first.message.create({ data: {

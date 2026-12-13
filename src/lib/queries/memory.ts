@@ -15,6 +15,42 @@ export function useMemories() {
   })
 }
 
+export type MemoryExtractionJob = {
+  messageId: string
+  conversationId: string
+  createdAt: string
+  turnNumber: number
+  status: 'processing' | 'completed' | 'failed'
+  attempts: number
+  recoveryAttempts: number
+  manualRetries: number
+  errorType?: string
+}
+
+export function useMemoryExtractionJobs() {
+  return useQuery({
+    queryKey: ['memory-extraction-jobs'],
+    queryFn: async () => {
+      const res = await fetch('/api/memory/jobs')
+      if (!res.ok) throw new Error('Failed to fetch extraction status')
+      return res.json() as Promise<MemoryExtractionJob[]>
+    },
+    refetchInterval: query => query.state.data?.some(job => job.status === 'processing') ? 5000 : false,
+  })
+}
+
+export function useRetryMemoryExtractionJob() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (messageId: string) => {
+      const res = await fetch(`/api/memory/jobs/${encodeURIComponent(messageId)}/retry`, { method: 'POST' })
+      if (!res.ok) throw new Error(res.status === 409 ? 'This extraction is no longer eligible for retry.' : 'Could not retry extraction.')
+      return res.json() as Promise<{ accepted: true }>
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['memory-extraction-jobs'] }),
+  })
+}
+
 export function useCreateMemory() {
   const queryClient = useQueryClient()
 
