@@ -212,8 +212,9 @@ test('PostgreSQL protects manual memories, including concurrent edits and legacy
         // transaction's connection and is dropped automatically on commit.
         await tx.$executeRawUnsafe('CREATE TEMPORARY TABLE "Memory" ("id" TEXT PRIMARY KEY, "value" TEXT NOT NULL, "confidence" DOUBLE PRECISION NOT NULL) ON COMMIT DROP');
         await tx.$executeRaw`INSERT INTO "Memory" ("id", "value", "confidence") VALUES ('old-auto', 'Unchanged low-confidence fact', 0.65), ('old-manual', 'User correction', 1)`;
-        await tx.$executeRawUnsafe(migration);
-        await tx.$executeRawUnsafe(provenanceMigration);
+        for (const statement of `${migration}\n${provenanceMigration}`.split(';').map(part => part.trim()).filter(Boolean)) {
+          await tx.$executeRawUnsafe(statement);
+        }
         const rows = await tx.$queryRaw<{ id: string; value: string; confidence: number; isUserManaged: boolean; origin: string; sourceMessageId: string | null; extractorVersion: string | null }[]>`SELECT * FROM "Memory" ORDER BY "id"`;
         assert.deepEqual(rows, [
           { id: 'old-auto', value: 'Unchanged low-confidence fact', confidence: 0.65, isUserManaged: true, origin: 'legacy', sourceMessageId: null, extractorVersion: null },
