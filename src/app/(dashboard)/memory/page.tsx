@@ -25,11 +25,32 @@ function MemoryRow({ memory }: { memory: Memory }) {
   const { mutate: deleteMemory, isPending: isDeleting } = useDeleteMemory();
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState(memory.value);
+  const [source, setSource] = useState<{ content: string; createdAt: string } | null>(null);
+  const [isLoadingSource, setIsLoadingSource] = useState(false);
+  const [sourceError, setSourceError] = useState(false);
+
+  const handleViewSource = async () => {
+    if (source) {
+      setSource(null);
+      return;
+    }
+    setIsLoadingSource(true);
+    setSourceError(false);
+    try {
+      const response = await fetch(`/api/memory/${encodeURIComponent(memory.id)}/source`);
+      if (!response.ok) throw new Error('Source unavailable');
+      setSource(await response.json());
+    } catch {
+      setSourceError(true);
+    } finally {
+      setIsLoadingSource(false);
+    }
+  };
 
   const handleSave = () => {
     if (editValue !== memory.value) {
       updateMemory({ id: memory.id, data: { value: editValue } }, {
-        onSuccess: () => setIsEditing(false)
+        onSuccess: () => { setIsEditing(false); setSource(null); }
       });
     } else {
       setIsEditing(false);
@@ -75,6 +96,22 @@ function MemoryRow({ memory }: { memory: Memory }) {
             <Edit2 className="w-3 h-3 text-muted-foreground shrink-0" />
           </button>
         )}
+        {memory.origin === 'extracted' && memory.sourceMessageId ? (
+          <div className="mt-1">
+            <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={handleViewSource} disabled={isLoadingSource}>
+              {isLoadingSource ? 'Loading source…' : source ? 'Hide source' : 'View source'}
+            </Button>
+            {sourceError ? <p role="alert" className="text-xs text-destructive">Source message is no longer available.</p> : null}
+            {source ? (
+              <blockquote className="mt-2 border-l-2 pl-3 text-xs text-muted-foreground whitespace-pre-wrap">
+                {source.content}
+                <footer className="mt-1">User message · {new Date(source.createdAt).toLocaleString()}</footer>
+              </blockquote>
+            ) : null}
+          </div>
+        ) : memory.origin === 'legacy' || memory.origin === 'extracted' ? (
+          <p className="mt-1 text-xs text-muted-foreground">Source unavailable for this memory.</p>
+        ) : null}
       </div>
       <Button 
         variant="ghost" 

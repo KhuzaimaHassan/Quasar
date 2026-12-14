@@ -16,7 +16,7 @@ export async function POST(_request: Request, context: { params: Promise<{ messa
 
     after(async () => {
       try {
-        await processMemoryExtractionJob(job)
+        await processMemoryExtractionJob({ ...job, triggerType: 'manual_retry' })
       } catch (error) {
         console.error('[MEMORY_MANUAL_RETRY_FAILED]', error instanceof Error ? error.name : 'UnknownError')
       }

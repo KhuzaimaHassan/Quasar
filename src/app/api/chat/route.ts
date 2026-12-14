@@ -242,6 +242,7 @@ export async function POST(req: Request) {
             conversationId,
             messageId: persistedUserMessage.id,
             leaseId: memoryLeaseId,
+            triggerType: 'chat',
           }).catch((err) => {
             console.error('[MEMORY_JOB_FATAL]', { type: err instanceof Error ? err.name : 'UnknownError' })
           }))

@@ -12,6 +12,8 @@ export const updateMemorySchema = z.object({
 
 export const extractedMemorySchema = createMemorySchema.extend({
   confidence: z.number().gt(0.6).max(1),
+  sourceMessageId: z.string().uuid(),
+  evidenceQuote: z.string().min(1).max(1000),
 }).strict()
 
 export type CreateMemoryInput = z.infer<typeof createMemorySchema>

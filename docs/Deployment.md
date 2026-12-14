@@ -86,6 +86,8 @@ Before this release, apply the additive quota migration with `npx prisma migrate
 
 The memory-protection code requires migration `20261116090000_protect_user_managed_memories`. Review/approve the release before changing a shared account database. Apply the committed additive migration with `npx prisma migrate deploy` against the intended database **before deploying the new code**, including a preview that uses that database. Do not use `migrate dev`, `db push` or a reset against production.
 
+The memory-provenance code also requires `20261214110000_memory_provenance`. Review and apply it to the intended database before deploying code that reads/writes provenance. Existing rows receive `origin=legacy` and no source link; the migration does not invent or backfill source evidence. Preview deployments may share the configured database, so verify the target database explicitly.
+
 The migration adds one Boolean column, defaults historical rows to protected and preserves values/confidence. CI verifies it in an isolated PostgreSQL service; a green migration job does not apply it to Supabase. Vercel builds do not apply it automatically either. Do not label the release live until the target migration, deployment and browser checks have all been recorded in [Fix History](Fix-History.md).
 
 For review before rollout, use an isolated migrated test database or a clearly labeled local UI fixture. Keep the review branch unmerged until release approval. Leaving the additive column in place permits old code to run, but old code does not enforce protection against background overwrites.
