@@ -8,6 +8,7 @@ import { buildSafeMemoryExtractionInput, verifyMemoryEvidence } from '@/lib/memo
 import { isCredentialLikeMemory, redactCredentialLikeText } from '@/lib/memory-secret-filter';
 import { retryMemoryOperation } from '@/lib/memory-retry';
 import { getOwnedMemorySource } from '@/lib/memory-source';
+import { buildMemoryTraceMetadata } from '@/lib/langsmith';
 import { createMemorySchema, extractedMemorySchema, updateMemorySchema } from '@/lib/validations/memory';
 
 const sourceMessageId = randomUUID();
@@ -132,6 +133,51 @@ test('memory operations retry transient failures with bounded backoff and safe r
   assert.deepEqual(exhausted, { ok: false, errorType: 'TypeError', attempts: 3 });
   assert.equal(calls, 3);
   assert.doesNotMatch(JSON.stringify(exhausted), /private request content/);
+});
+
+test('memory LangSmith trace metadata contains aggregate timings and never accepts source content or IDs', () => {
+  const base = {
+    triggerType: 'scheduled_recovery',
+    elapsedMs: 1234.4,
+    sourceLoadMs: 20.1,
+    extractionMs: 1000.2,
+    memoryWriteMs: 0,
+    outcomePersistMs: 50.5,
+    sourceMessageCount: 10,
+    candidateCount: 0,
+    savedMemoryCount: 0,
+    attempts: 3,
+  } as const;
+  const syntheticSecret = 'gsk_SYNTHETIC_SECRET_VALUE';
+  const metadata = buildMemoryTraceMetadata({
+    ...base,
+    status: 'failed',
+    failureStage: 'extraction',
+    errorType: 'TimeoutError',
+    sourceText: `I prefer private wording ${syntheticSecret}`,
+    userId: 'synthetic-user-id',
+    messageId: 'synthetic-message-id',
+  } as unknown as Parameters<typeof buildMemoryTraceMetadata>[0]);
+  assert.equal(metadata.elapsedMs, 1234);
+  assert.equal(metadata.status, 'failed');
+  assert.equal(metadata.failureStage, 'extraction');
+  assert.equal(metadata.triggerType, 'scheduled_recovery');
+  assert.deepEqual(Object.keys(metadata).sort(), [
+    'attempts', 'candidateCount', 'component', 'elapsedMs', 'errorType', 'extractionMs',
+    'failureStage', 'memoryWriteMs', 'modelId', 'operation', 'outcomePersistMs',
+    'savedMemoryCount', 'sourceLoadMs', 'sourceMessageCount', 'status', 'triggerType',
+  ].sort());
+  assert.doesNotMatch(JSON.stringify(metadata), /messageId|conversationId|userId|content|value|evidenceQuote|private wording|SYNTHETIC_SECRET_VALUE/);
+  const successMetadata = buildMemoryTraceMetadata({
+    ...base,
+    status: 'completed',
+    candidateCount: 2,
+    savedMemoryCount: 1,
+    attempts: 4,
+  });
+  assert.equal(successMetadata.status, 'completed');
+  assert.equal(successMetadata.candidateCount, 2);
+  assert.equal(successMetadata.savedMemoryCount, 1);
 });
 
 function testDatabaseUrl() {

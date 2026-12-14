@@ -77,7 +77,13 @@ export async function claimMemoryExtractionForTurn(
   })
 }
 
-export type StaleMemoryExtractionJob = { messageId: string; conversationId: string; userId: string; leaseId: string }
+export type StaleMemoryExtractionJob = {
+  messageId: string
+  conversationId: string
+  userId: string
+  leaseId: string
+  triggerType?: 'chat' | 'manual_retry' | 'scheduled_recovery'
+}
 
 export type MemoryExtractionJobStatus = {
   messageId: string

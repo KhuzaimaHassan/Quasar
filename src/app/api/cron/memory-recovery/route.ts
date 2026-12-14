@@ -22,7 +22,7 @@ export async function GET(request: Request) {
     const exhausted = await failExhaustedMemoryExtractionJobs(olderThan, 5)
     const jobs = await claimStaleMemoryExtractionJobs({ olderThan, limit: 1, maxRecoveryAttempts: 5 })
     const results = []
-    for (const job of jobs) results.push(await processMemoryExtractionJob(job))
+    for (const job of jobs) results.push(await processMemoryExtractionJob({ ...job, triggerType: 'scheduled_recovery' }))
 
     return NextResponse.json({
       claimed: jobs.length,
