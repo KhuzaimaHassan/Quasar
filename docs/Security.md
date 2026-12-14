@@ -134,6 +134,8 @@ Cascade deletes are set in Prisma schema so deleting the `users` record removes 
 ### LangSmith data
 LLM traces (including message content) are sent to LangSmith. For a portfolio project this is acceptable. For a production system with user data, review LangSmith's data retention policy or use a self-hosted alternative (Langfuse).
 
+Memory provenance links an extracted row to an owned persisted user message; it does not duplicate the evidence quote into the Memory table. The source-view endpoint checks both memory ownership and conversation ownership, returns the source only on request, and disables caching. Memory extraction itself is not currently traced to LangSmith. The planned integration in [issue #151](https://github.com/KhuzaimaHassan/Quasar/issues/151) is limited to operational metadata and must exclude source text, extracted values, and direct user/conversation/message identifiers.
+
 ---
 
 ## Rate Limiting

@@ -17,7 +17,7 @@ export async function processMemoryExtractionJob(job: StaleMemoryExtractionJob) 
     },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: 50,
-    select: { role: true, content: true },
+    select: { id: true, role: true, content: true },
   }))
   attempts += messageResult.attempts
 

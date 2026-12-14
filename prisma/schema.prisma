@@ -83,6 +83,7 @@ model Message {
   tokenCount     Int          @default(0)
   createdAt      DateTime     @default(now())
   feedback       MessageFeedback?
+  sourceMemories Memory[]     @relation("MemoryEvidence")
 
   @@index([conversationId, createdAt])
   @@map("messages")
@@ -128,11 +129,16 @@ model Memory {
   value       String
   confidence  Float
   isUserManaged Boolean @default(true)
+  origin        String  @default("legacy")
+  sourceMessageId String?
+  sourceMessage Message? @relation("MemoryEvidence", fields: [sourceMessageId], references: [id], onDelete: SetNull)
+  extractorVersion String?
   createdAt   DateTime @default(now())
   lastUpdated DateTime @updatedAt
 
   @@unique([userId, scope, key])
   @@index([userId])
+  @@index([sourceMessageId])
 }
 
 model AgentRun {
