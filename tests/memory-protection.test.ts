@@ -210,6 +210,8 @@ test('PostgreSQL protects manual memories, including concurrent edits and legacy
       await first.$transaction(async tx => {
         // This temporary pre-migration table shadows public.Memory only on this
         // transaction's connection and is dropped automatically on commit.
+        // PostgreSQL requires temporary tables to reference temporary tables.
+        await tx.$executeRawUnsafe('CREATE TEMPORARY TABLE "messages" ("id" TEXT PRIMARY KEY) ON COMMIT DROP');
         await tx.$executeRawUnsafe('CREATE TEMPORARY TABLE "Memory" ("id" TEXT PRIMARY KEY, "value" TEXT NOT NULL, "confidence" DOUBLE PRECISION NOT NULL) ON COMMIT DROP');
         await tx.$executeRaw`INSERT INTO "Memory" ("id", "value", "confidence") VALUES ('old-auto', 'Unchanged low-confidence fact', 0.65), ('old-manual', 'User correction', 1)`;
         for (const statement of `${migration}\n${provenanceMigration}`.split(';').map(part => part.trim()).filter(Boolean)) {
