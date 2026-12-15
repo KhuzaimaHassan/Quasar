@@ -305,3 +305,9 @@ Per ADR-018, LangSmith serves as the primary observability layer for LLM calls, 
 - **Frontend**: Vercel keeps previous deployment — instant rollback from dashboard.
 - **Backend**: Render keeps previous builds — trigger a rollback from the Render dashboard (Manual Deploy -> Deploy a previous commit).
 - **Database**: Never run destructive migrations without a prior backup. Supabase provides daily automatic backups.
+
+## Vercel and Supabase region alignment
+
+Production Supabase is hosted in Mumbai (`ap-south-1`). Keep Vercel Functions in Mumbai (`bom1`) so chat requests and database calls avoid a cross-continent round trip. The root `vercel.json` pins the function region; this is a single region, as required by the Hobby plan. A new Vercel deployment is required for the setting to take effect. Confirm the deployed function region in Vercel project settings after deployment.
+
+For serverless Prisma connections, `DATABASE_URL` should use the Supabase transaction pooler on port `6543` with `pgbouncer=true`. Keep `DIRECT_URL` configured for direct database access used by migrations. Do not change either connection string when aligning compute regions.
