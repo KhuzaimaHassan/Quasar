@@ -13,16 +13,26 @@ export interface RetrievedChunk {
   metadata: any;
 }
 
-export async function retrieveContext(workspaceId: string, query: string): Promise<RetrievedChunk[]> {
+export async function retrieveContext(
+  workspaceId: string,
+  query: string,
+  onTiming?: (phase: 'ragDocumentCheckMs' | 'ragServiceRequestMs' | 'ragResponseParseMs', durationMs: number) => void,
+): Promise<RetrievedChunk[]> {
   try {
     // 1. Cheaply check if the workspace has any ready documents
-    const readyDoc = await db.document.findFirst({
-      where: {
-        workspaceId,
-        status: "ready"
-      },
-      select: { id: true }
-    });
+    const checkStartedAt = performance.now()
+    let readyDoc
+    try {
+      readyDoc = await db.document.findFirst({
+        where: {
+          workspaceId,
+          status: "ready"
+        },
+        select: { id: true }
+      })
+    } finally {
+      onTiming?.('ragDocumentCheckMs', performance.now() - checkStartedAt)
+    }
 
     if (!readyDoc) {
       return [];
@@ -44,24 +54,31 @@ export async function retrieveContext(workspaceId: string, query: string): Promi
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 6000);
 
-    const response = await fetch(`${fastApiUrl}/retrieve`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Internal-Secret": internalSecret
-      },
-      body: JSON.stringify({ workspace_id: workspaceId, query, top_k: 5 }),
-      signal: controller.signal
-    });
-
-    clearTimeout(timeoutId);
+    const serviceStartedAt = performance.now()
+    let response: Response
+    try {
+      response = await fetch(`${fastApiUrl}/retrieve`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Internal-Secret": internalSecret
+        },
+        body: JSON.stringify({ workspace_id: workspaceId, query, top_k: 5 }),
+        signal: controller.signal
+      })
+    } finally {
+      clearTimeout(timeoutId)
+      onTiming?.('ragServiceRequestMs', performance.now() - serviceStartedAt)
+    }
 
     if (!response.ok) {
       console.error("FastAPI /retrieve failed:", response.status, await response.text());
       return [];
     }
 
-    const data = await response.json();
+    const parseStartedAt = performance.now()
+    const data = await response.json()
+    onTiming?.('ragResponseParseMs', performance.now() - parseStartedAt)
     return data.chunks || [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } catch (error: any) {
