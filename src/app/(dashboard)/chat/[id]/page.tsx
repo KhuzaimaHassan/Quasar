@@ -62,7 +62,16 @@ export default function DynamicChatPage({ params }: { params: Promise<{ id: stri
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function ChatContainer({ conversationId, persistedMessages }: { conversationId: string, persistedMessages: any[] }) {
-  const { transport, getGenerationId } = useMemo(() => createChatTransport(conversationId), [conversationId]);
+  const clientLatencyRef = useRef<{
+    startedAt: number;
+    generationId?: string;
+    responseHeadersAt?: number;
+    firstVisibleTextAt?: number;
+  } | null>(null);
+  const { transport, getGenerationId, getResponseReceivedAt, resetResponse } = useMemo(
+    () => createChatTransport(conversationId),
+    [conversationId],
+  );
 
   const initMsgs = useMemo(() => toInitialMessages(persistedMessages), [persistedMessages]);
 
@@ -80,6 +89,47 @@ function ChatContainer({ conversationId, persistedMessages }: { conversationId: 
     transport,
     messages: initMsgs,
   });
+
+  // Measure from the user's send action through the first rendered text and stream end.
+  // Only bounded durations and the server-issued generation ID leave the browser.
+  useEffect(() => {
+    const current = clientLatencyRef.current;
+    const responseReceivedAt = getResponseReceivedAt();
+    if (current && current.responseHeadersAt === undefined && responseReceivedAt !== null) {
+      current.generationId = getGenerationId() ?? undefined;
+      current.responseHeadersAt = responseReceivedAt;
+    }
+    if (!current || current.responseHeadersAt === undefined) return;
+
+    if (current.firstVisibleTextAt === undefined) {
+      const activeAssistant = [...messages].reverse().find(message =>
+        message.role === 'assistant' && !persistedMessages.some(saved => saved.id === message.id),
+      );
+      if (activeAssistant && getMessageText(activeAssistant).length > 0) {
+        current.firstVisibleTextAt = performance.now();
+      }
+    }
+
+    if ((status === 'ready' || status === 'error') && current.generationId) {
+      const completedAt = performance.now();
+      const payload = {
+        generationId: current.generationId,
+        sendToResponseHeadersMs: Math.max(0, Math.round(current.responseHeadersAt - current.startedAt)),
+        sendToFirstVisibleTextMs: current.firstVisibleTextAt === undefined
+          ? null
+          : Math.max(0, Math.round(current.firstVisibleTextAt - current.startedAt)),
+        sendToResponseEndMs: Math.max(0, Math.round(completedAt - current.startedAt)),
+        outcome: status === 'error' ? 'error' as const : current.firstVisibleTextAt === undefined ? 'empty' as const : 'stream_ended' as const,
+      };
+      clientLatencyRef.current = null;
+      void fetch('/api/observability/chat-latency', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        keepalive: true,
+      }).catch(() => undefined);
+    }
+  }, [getGenerationId, getResponseReceivedAt, messages, persistedMessages, status]);
 
   // Sync useChat's internal state with the DB when not streaming.
   // This prevents duplicates because useChat assigns temporary client-side IDs to new messages,
@@ -119,6 +169,8 @@ function ChatContainer({ conversationId, persistedMessages }: { conversationId: 
   const isSending = status === 'submitted' || status === 'streaming' || isContinuing || isStopping || hasPendingGeneration;
 
   const handleSend = async (content: string, attachments: UploadedAttachment[]) => {
+    resetResponse();
+    clientLatencyRef.current = { startedAt: performance.now() };
     setRequestStartCount(persistedMessages.length);
     // Separate images (have .file) from non-images
     // PDF/DOCX chat attachments are downloadable files; document Q&A uses workspace indexing.
@@ -221,6 +273,8 @@ function ChatContainer({ conversationId, persistedMessages }: { conversationId: 
     if (persistedMessages.length > 0) {
       const lastMsg = persistedMessages[persistedMessages.length - 1];
       if (lastMsg.role === 'user' && lastMsg.content) {
+        resetResponse();
+        clientLatencyRef.current = { startedAt: performance.now() };
         setRequestStartCount(persistedMessages.length);
         clearError();
         setMessages(toInitialMessages(persistedMessages));
@@ -255,6 +309,8 @@ function ChatContainer({ conversationId, persistedMessages }: { conversationId: 
       setPendingAttachments([]);
       setMessages(toInitialMessages(history));
       submitted = true;
+      resetResponse();
+      clientLatencyRef.current = { startedAt: performance.now() };
       await sendMessage({ text: CONTINUE_RESPONSE_PROMPT }, { body: { conversationId } });
     } catch (err) {
       setContinuationError(err instanceof Error ? getChatErrorMessage(err.message) : 'Unable to continue this response.');

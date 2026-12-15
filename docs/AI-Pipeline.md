@@ -75,7 +75,25 @@ The client fetches saved history, confirms the same assistant reply is still lat
 
 When reported, `usage.totalTokens` is saved and added to the conversation total. The displayed number is total usage, not an output-token limit. If an error/abort supplies no final usage, a zero placeholder avoids inventing a count, `tokenUsageAvailable=false` is recorded and the reply says usage is unavailable. Totals can therefore undercount interrupted provider work; they are not billing records.
 
-LangSmith tracing is optional and degrades gracefully. The current wrapper records sanitized request metadata and startup outcome/latency; it does not provide complete stream-finish diagnosis or a full prompt/token trace. Completion status is recorded separately on the saved assistant message. Do not assume old trace-success metadata proves a complete answer.
+LangSmith tracing is optional and degrades gracefully. With tracing enabled, each authenticated chat request produces a `chat-request-latency` server run and, after the browser reports its measurements, a `chat-client-experience` child run. Unauthenticated traffic is not sent to LangSmith. The server trace is emitted after generation callbacks finish, so LangSmith network calls do not block the first token or response stream. If tracing is disabled or fails, chat continues normally.
+
+The traces contain bounded durations, outcome, safe model/provider labels, whether workspace retrieval was enabled, an attachment category, and counts for supplied history, retrieved chunks and memories. They do not contain prompts, message text, generated text, attachment content, filenames, credentials, conversation IDs or workspace IDs. One authenticated browser report is accepted per server-issued generation ID; the endpoint verifies the generation belongs to the signed-in user's conversation before associating the metric with its trace.
+
+Server timing fields are durations in milliseconds:
+
+| Field | Meaning |
+|---|---|
+| `authMs`, `rateLimitMs`, `userLookupMs`, `requestValidationMs`, `conversationLookupMs`, `messagePersistenceMs` | Request admission and durable user-turn setup. |
+| `retrievalMs`, `ragDocumentCheckMs`, `ragServiceRequestMs`, `ragResponseParseMs` | Workspace RAG total, including the ready-document check, retrieval-service round trip and result parsing. RAG subphases are included within `retrievalMs`. |
+| `memoryLookupMs`, `citationResolutionMs`, `citationContextPersistenceMs`, `historyConversionMs`, `contextPreparationMs` | Context and citation preparation. `contextPreparationMs` includes its inner steps, so do not sum overlapping measurements as if they were independent. |
+| `providerSetupMs`, `streamConstructionMs` | Key lookup/decryption/provider initialization and AI SDK stream construction. |
+| `serverTimeToFirstTextMs` | Server request entry to the first model text delta. Includes request preparation and model startup. |
+| `modelTimeToFirstTextMs` | Model stream start to the first text delta observed on the server. |
+| `modelTotalMs`, `assistantPersistenceMs`, `memoryTriggerClaimMs`, `responsePersistenceMs`, `totalServerMs` | Model stream duration, assistant-row persistence, the optional memory-trigger claim, full terminal callback persistence, and request entry through generation callback persistence. |
+
+The browser child run records `sendToResponseHeadersMs`, `sendToFirstVisibleTextMs` and `sendToResponseEndMs`. These begin at the send action, so image data-URL preparation before the request is included. The first-visible-text metric includes browser network delivery and rendering time. Early HTTP rejections that do not return a generation header have server measurements but cannot be paired with browser timings.
+
+Use LangSmith's `chat-request-latency` and `chat-client-experience` runs to compare p50 and p95 by `modelId`, `provider`, `ragEnabled`, `attachmentCategory` and `outcome`. If server `retrievalMs` is high, inspect its RAG subphases; if `modelTimeToFirstTextMs` is high, compare provider/model traces; if server timings are low but `sendToFirstVisibleTextMs` is high, investigate network delivery and browser rendering. These traces identify where to investigate; they do not themselves reduce latency. They also do not include full prompt/token traces, intentionally.
 
 ## Verification and release
 

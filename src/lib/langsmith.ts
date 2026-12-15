@@ -17,28 +17,6 @@ function getClient(): Client {
   }
   return clientInstance
 }
-
-/**
- * Redacts secrets and sensitive fields from trace metadata
- */
-export function sanitizeTraceMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
-  const sanitized: Record<string, unknown> = {}
-  const sensitiveKeys = ['key', 'secret', 'token', 'password', 'authorization']
-
-  for (const [k, v] of Object.entries(metadata)) {
-    const isSensitive = sensitiveKeys.some(s => k.toLowerCase().includes(s) && !k.toLowerCase().includes('count'))
-    if (isSensitive) {
-      sanitized[k] = '[REDACTED]'
-    } else if (v && typeof v === 'object' && !Array.isArray(v)) {
-      sanitized[k] = sanitizeTraceMetadata(v as Record<string, unknown>)
-    } else {
-      sanitized[k] = v
-    }
-  }
-
-  return sanitized
-}
-
 export type MemoryTraceSummary = {
   triggerType: 'chat' | 'manual_retry' | 'scheduled_recovery'
   status: 'completed' | 'failed' | 'lease-lost' | 'outcome-update-failed'
@@ -109,66 +87,111 @@ export async function traceMemoryExtractionJob(summary: MemoryTraceSummary): Pro
   }
 }
 
-/**
- * Executes an LLM generation with LangSmith tracing enabled when configured.
- * Gracefully degrades to direct execution if tracing fails or is unconfigured.
- */
-export async function traceChatGeneration<T>(
-  name: string,
-  executor: () => Promise<T> | T,
-  metadata?: Record<string, unknown>
-): Promise<T> {
-  if (!isTracingEnabled) {
-    return await executor()
-  }
+export type ChatLatencySummary = {
+  outcome: 'completed' | 'incomplete' | 'failed' | 'rejected' | 'aborted'
+  failureStage?: string
+  errorType?: string
+  finishReason?: string
+  modelId?: string
+  provider?: string
+  ragEnabled: boolean
+  attachmentCategory: 'none' | 'image' | 'document' | 'mixed' | 'other'
+  requestMessageCount: number
+  retrievedChunkCount: number
+  memoryCount: number
+  timings: Record<string, number | undefined>
+}
 
-  const runId = crypto.randomUUID()
-  let client: Client
-  try {
-    client = getClient()
-  } catch {
-    console.warn('[LANGSMITH_UNAVAILABLE] Continuing without tracing')
-    return await executor()
-  }
-  const startTime = Date.now()
+const safeMetric = (value: number | undefined) =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(180_000, Math.round(value))) : undefined
 
+const safeLabel = (value: string | undefined, fallback = 'unknown') =>
+  value && /^[A-Za-z0-9._-]{1,64}$/.test(value) ? value : fallback
+
+export function buildChatLatencyMetadata(summary: ChatLatencySummary) {
+  const timings = Object.fromEntries(
+    Object.entries(summary.timings).flatMap(([key, value]) => {
+      const safeValue = safeMetric(value)
+      return safeValue === undefined || !/^[a-zA-Z][a-zA-Z0-9]{0,47}Ms$/.test(key) ? [] : [[key, safeValue]]
+    }),
+  )
+  return {
+    component: 'chat',
+    operation: 'request_latency',
+    outcome: summary.outcome,
+    ...(summary.failureStage ? { failureStage: safeLabel(summary.failureStage) } : {}),
+    ...(summary.errorType ? { errorType: safeLabel(summary.errorType, 'UnknownError') } : {}),
+    ...(summary.finishReason ? { finishReason: safeLabel(summary.finishReason) } : {}),
+    ...(summary.modelId ? { modelId: safeLabel(summary.modelId) } : {}),
+    ...(summary.provider ? { provider: safeLabel(summary.provider) } : {}),
+    ragEnabled: summary.ragEnabled,
+    attachmentCategory: summary.attachmentCategory,
+    requestMessageCount: Math.max(0, Math.min(30, Math.floor(summary.requestMessageCount))),
+    retrievedChunkCount: Math.max(0, Math.min(100, Math.floor(summary.retrievedChunkCount))),
+    memoryCount: Math.max(0, Math.min(10, Math.floor(summary.memoryCount))),
+    ...timings,
+  }
+}
+
+/** Full server request trace. Inputs and outputs contain only bounded metadata, never prompts or generated text. */
+export async function traceChatLatencyRequest(runId: string, startedAt: number, summary: ChatLatencySummary): Promise<void> {
+  if (!isTracingEnabled) return
+  const metadata = buildChatLatencyMetadata(summary)
+  const elapsedMs = safeMetric(summary.timings.totalServerMs) ?? 0
   try {
+    const client = getClient()
     await client.createRun({
       id: runId,
-      name,
-      run_type: 'llm',
+      name: 'chat-request-latency',
+      run_type: 'chain',
       project_name: process.env.LANGCHAIN_PROJECT || 'quasar',
-      inputs: metadata ? sanitizeTraceMetadata(metadata) : {},
-      start_time: startTime,
-      extra: {
-        metadata: metadata ? sanitizeTraceMetadata(metadata) : {},
-        tags: ['chat', 'nextjs-api'],
-      },
+      inputs: {},
+      start_time: startedAt,
+      extra: { metadata, tags: ['chat', 'latency', 'server', summary.outcome] },
     })
-  } catch (err) {
-    console.warn('[LANGSMITH_CREATE_RUN_ERROR]', err)
+    await client.updateRun(runId, {
+      outputs: metadata,
+      ...(summary.outcome === 'failed' ? { error: `${metadata.failureStage || 'request'}:${metadata.errorType || 'UnknownError'}` } : {}),
+      end_time: startedAt + elapsedMs,
+      extra: { metadata, tags: ['chat', 'latency', 'server', summary.outcome] },
+    })
+  } catch (error) {
+    console.warn('[LANGSMITH_CHAT_TRACE_FAILED]', error instanceof Error ? error.name : 'UnknownError')
   }
+}
 
+/** Client timing event is a child of the server request trace and contains only bounded durations. */
+export async function traceChatClientLatency(
+  parentRunId: string,
+  summary: { sendToResponseHeadersMs: number; sendToFirstVisibleTextMs: number | null; sendToResponseEndMs: number; outcome: 'stream_ended' | 'error' | 'empty'; modelId?: string; ragEnabled: boolean },
+): Promise<void> {
+  if (!isTracingEnabled) return
+  const metadata = {
+    component: 'chat',
+    operation: 'client_experience',
+    outcome: summary.outcome,
+    sendToResponseHeadersMs: safeMetric(summary.sendToResponseHeadersMs),
+    ...(summary.sendToFirstVisibleTextMs === null ? {} : { sendToFirstVisibleTextMs: safeMetric(summary.sendToFirstVisibleTextMs) }),
+    sendToResponseEndMs: safeMetric(summary.sendToResponseEndMs),
+    ...(summary.modelId ? { modelId: safeLabel(summary.modelId) } : {}),
+    ragEnabled: summary.ragEnabled,
+  }
+  const runId = crypto.randomUUID()
+  const startTime = Date.now() - (safeMetric(summary.sendToResponseEndMs) ?? 0)
   try {
-    const result = await executor()
-    try {
-      await client.updateRun(runId, {
-        outputs: { success: true, latencyMs: Date.now() - startTime },
-        end_time: Date.now(),
-      })
-    } catch (err) {
-      console.warn('[LANGSMITH_UPDATE_RUN_ERROR]', err)
-    }
-    return result
-  } catch (err) {
-    try {
-      await client.updateRun(runId, {
-        error: err instanceof Error ? err.message : String(err),
-        end_time: Date.now(),
-      })
-    } catch (updateErr) {
-      console.warn('[LANGSMITH_UPDATE_RUN_ERROR]', updateErr)
-    }
-    throw err
+    const client = getClient()
+    await client.createRun({
+      id: runId,
+      name: 'chat-client-experience',
+      run_type: 'chain',
+      project_name: process.env.LANGCHAIN_PROJECT || 'quasar',
+      parent_run_id: parentRunId,
+      inputs: {},
+      start_time: startTime,
+      extra: { metadata, tags: ['chat', 'latency', 'client', summary.outcome] },
+    })
+    await client.updateRun(runId, { outputs: metadata, end_time: Date.now(), extra: { metadata, tags: ['chat', 'latency', 'client', summary.outcome] } })
+  } catch (error) {
+    console.warn('[LANGSMITH_CHAT_CLIENT_TRACE_FAILED]', error instanceof Error ? error.name : 'UnknownError')
   }
 }
