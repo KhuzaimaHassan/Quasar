@@ -220,19 +220,22 @@ export async function POST(req: Request) {
     stage = 'context_lookup'
     const retrievalStartedAt = performance.now()
     const memoryLookupStartedAt = performance.now()
-    const [chunks, topMemories] = await Promise.all([
-      conversation.workspaceId
+    const retrievalPromise = (conversation.workspaceId
         ? retrieveContext(conversation.workspaceId, userMessageContent, (name, durationMs) => { timings[name] = durationMs })
-        : Promise.resolve([]),
-      db.memory.findMany({
+        : Promise.resolve([])).then((chunks) => {
+      timings.retrievalMs = Math.max(0, performance.now() - retrievalStartedAt)
+      return chunks
+    })
+    const memoryLookupPromise = db.memory.findMany({
         where: { userId: user.id, confidence: { gte: 0.7 } },
         orderBy: { lastUpdated: 'desc' },
         take: 10,
         select: { key: true, value: true },
-      }),
-    ])
-    timings.retrievalMs = Math.max(0, performance.now() - retrievalStartedAt)
-    timings.memoryLookupMs = Math.max(0, performance.now() - memoryLookupStartedAt)
+      }).then((memories) => {
+        timings.memoryLookupMs = Math.max(0, performance.now() - memoryLookupStartedAt)
+        return memories
+      })
+    const [chunks, topMemories] = await Promise.all([retrievalPromise, memoryLookupPromise])
     traceRetrievedChunkCount = chunks.length
     traceMemoryCount = topMemories.length
 
