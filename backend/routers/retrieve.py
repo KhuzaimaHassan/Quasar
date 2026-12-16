@@ -30,10 +30,14 @@ async def retrieve_documents(req: RetrieveRequest):
         
         # 2. Retrieve relevant chunks from the database (requesting 2x for reranking candidates)
         phase_started = perf_counter()
+        def record_db_timing(name: str, duration_ms: float) -> None:
+            timings_ms[name] = round(duration_ms, 2)
+
         chunks = await retrieve_chunks(
             workspace_id=req.workspace_id,
             query_embedding=query_embedding,
-            top_k=req.top_k * 2
+            top_k=req.top_k * 2,
+            on_timing=record_db_timing,
         )
         timings_ms["vector_search_ms"] = round((perf_counter() - phase_started) * 1000, 2)
         
