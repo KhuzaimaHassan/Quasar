@@ -16,7 +16,7 @@ export interface RetrievedChunk {
 export async function retrieveContext(
   workspaceId: string,
   query: string,
-  onTiming?: (phase: 'ragDocumentCheckMs' | 'ragServiceRequestMs' | 'ragResponseParseMs', durationMs: number) => void,
+  onTiming?: (phase: 'ragDocumentCheckMs' | 'ragServiceRequestMs' | 'ragResponseParseMs' | 'ragQueryEmbeddingMs' | 'ragVectorSearchMs' | 'ragRerankMs', durationMs: number) => void,
 ): Promise<RetrievedChunk[]> {
   try {
     // 1. Cheaply check if the workspace has any ready documents
@@ -79,6 +79,17 @@ export async function retrieveContext(
     const parseStartedAt = performance.now()
     const data = await response.json()
     onTiming?.('ragResponseParseMs', performance.now() - parseStartedAt)
+    if (data?.timings_ms && typeof data.timings_ms === 'object') {
+      const timingFields = [
+        ['embedding_ms', 'ragQueryEmbeddingMs'],
+        ['vector_search_ms', 'ragVectorSearchMs'],
+        ['rerank_ms', 'ragRerankMs'],
+      ] as const
+      for (const [source, target] of timingFields) {
+        const duration = data.timings_ms[source]
+        if (typeof duration === 'number' && Number.isFinite(duration) && duration >= 0) onTiming?.(target, duration)
+      }
+    }
     return data.chunks || [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } catch (error: any) {

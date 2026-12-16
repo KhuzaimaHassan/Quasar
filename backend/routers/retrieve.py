@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 import traceback
 import asyncio
+from time import perf_counter
 
 from core.security import verify_internal_secret
 from core.embeddings import embed_query
@@ -21,21 +22,28 @@ async def retrieve_documents(req: RetrieveRequest):
         raise HTTPException(status_code=400, detail="Query cannot be empty")
         
     try:
+        timings_ms = {}
         # 1. Embed the user's query
+        phase_started = perf_counter()
         query_embedding = await asyncio.to_thread(embed_query, req.query)
+        timings_ms["embedding_ms"] = round((perf_counter() - phase_started) * 1000, 2)
         
         # 2. Retrieve relevant chunks from the database (requesting 2x for reranking candidates)
+        phase_started = perf_counter()
         chunks = await retrieve_chunks(
             workspace_id=req.workspace_id,
             query_embedding=query_embedding,
             top_k=req.top_k * 2
         )
+        timings_ms["vector_search_ms"] = round((perf_counter() - phase_started) * 1000, 2)
         
         # 3. Rerank chunks using Reciprocal Rank Fusion
+        phase_started = perf_counter()
         final_chunks = rerank_chunks(req.query, chunks, req.top_k)
+        timings_ms["rerank_ms"] = round((perf_counter() - phase_started) * 1000, 2)
         
         # 4. Return the chunks
-        return {"chunks": final_chunks}
+        return {"chunks": final_chunks, "timings_ms": timings_ms}
         
     except HTTPException:
         raise
