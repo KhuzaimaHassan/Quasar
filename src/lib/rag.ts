@@ -16,7 +16,7 @@ export interface RetrievedChunk {
 export async function retrieveContext(
   workspaceId: string,
   query: string,
-  onTiming?: (phase: 'ragDocumentCheckMs' | 'ragServiceRequestMs' | 'ragResponseParseMs' | 'ragQueryEmbeddingMs' | 'ragVectorSearchMs' | 'ragRerankMs', durationMs: number) => void,
+  onTiming?: (phase: 'ragDocumentCheckMs' | 'ragServiceRequestMs' | 'ragResponseParseMs' | 'ragQueryEmbeddingMs' | 'ragVectorSearchMs' | 'ragRerankMs' | 'ragDbPoolAcquireMs' | 'ragVectorSqlMs', durationMs: number) => void,
 ): Promise<RetrievedChunk[]> {
   try {
     // 1. Cheaply check if the workspace has any ready documents
@@ -84,6 +84,8 @@ export async function retrieveContext(
         ['embedding_ms', 'ragQueryEmbeddingMs'],
         ['vector_search_ms', 'ragVectorSearchMs'],
         ['rerank_ms', 'ragRerankMs'],
+        ['db_pool_acquire_ms', 'ragDbPoolAcquireMs'],
+        ['db_query_ms', 'ragVectorSqlMs'],
       ] as const
       for (const [source, target] of timingFields) {
         const duration = data.timings_ms[source]
