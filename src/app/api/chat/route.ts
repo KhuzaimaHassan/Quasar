@@ -215,29 +215,26 @@ export async function POST(req: Request) {
     }
     recordFailure = recordGenerationFailure
 
-    stage = 'rag_retrieval'
-    phaseStartedAt = performance.now()
-    // RAG Context Assembly
-    const chunks = conversation.workspaceId 
-      ? await retrieveContext(conversation.workspaceId, userMessageContent, (name, durationMs) => { timings[name] = durationMs })
-      : [];
+    // Retrieval and memory lookup are independent reads. Run them together so a
+    // workspace RAG request does not make the user wait for these serially.
+    stage = 'context_lookup'
+    const retrievalStartedAt = performance.now()
+    const memoryLookupStartedAt = performance.now()
+    const [chunks, topMemories] = await Promise.all([
+      conversation.workspaceId
+        ? retrieveContext(conversation.workspaceId, userMessageContent, (name, durationMs) => { timings[name] = durationMs })
+        : Promise.resolve([]),
+      db.memory.findMany({
+        where: { userId: user.id, confidence: { gte: 0.7 } },
+        orderBy: { lastUpdated: 'desc' },
+        take: 10,
+        select: { key: true, value: true },
+      }),
+    ])
+    timings.retrievalMs = Math.max(0, performance.now() - retrievalStartedAt)
+    timings.memoryLookupMs = Math.max(0, performance.now() - memoryLookupStartedAt)
     traceRetrievedChunkCount = chunks.length
-    recordDuration('retrievalMs', phaseStartedAt)
-      
-    // Fetch top memories (Issue #95, Step 4)
-    stage = 'memory_lookup'
-    phaseStartedAt = performance.now()
-    const topMemories = await db.memory.findMany({
-      where: {
-        userId: user.id,
-        confidence: { gte: 0.7 }
-      },
-      orderBy: { lastUpdated: 'desc' },
-      take: 10,
-      select: { key: true, value: true }
-    });
     traceMemoryCount = topMemories.length
-    recordDuration('memoryLookupMs', phaseStartedAt)
 
     stage = 'context_assembly'
     phaseStartedAt = performance.now()
