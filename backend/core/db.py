@@ -28,6 +28,8 @@ async def init_db_pool():
     global pool
     pool = await asyncpg.create_pool(
         dsn=settings.DATABASE_URL,
+        min_size=settings.DATABASE_POOL_MIN_SIZE,
+        max_size=settings.DATABASE_POOL_MAX_SIZE,
         statement_cache_size=0
     )
 
