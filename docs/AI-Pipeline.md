@@ -85,6 +85,8 @@ Server timing fields are durations in milliseconds:
 |---|---|
 | `authMs`, `rateLimitMs`, `userLookupMs`, `requestValidationMs`, `conversationLookupMs`, `messagePersistenceMs` | Request admission and durable user-turn setup. |
 | `retrievalMs`, `ragDocumentCheckMs`, `ragServiceRequestMs`, `ragResponseParseMs`, `ragQueryEmbeddingMs`, `ragVectorSearchMs`, `ragDbPoolAcquireMs`, `ragVectorSqlMs`, `ragRerankMs` | Workspace RAG total, including the ready-document check, retrieval-service round trip and result parsing. Backend query-embedding, pool-acquisition, vector-SQL and RRF-rerank timings are returned by the authenticated FastAPI retrieval endpoint. These subphases are included within `ragVectorSearchMs`, `ragServiceRequestMs` and `retrievalMs`; do not add them to totals. |
+
+When retrieval succeeds, `ragDbConnectionMode` records only a safe enum (`session_pooler`, `transaction_pooler`, `direct` or `other`) classified from the backend connection host/port. It never records the connection URL, username or password.
 | `memoryLookupMs`, `citationResolutionMs`, `citationContextPersistenceMs`, `historyConversionMs`, `contextPreparationMs` | Context and citation preparation. `contextPreparationMs` includes its inner steps, so do not sum overlapping measurements as if they were independent. |
 | `providerSetupMs`, `streamConstructionMs` | Key lookup/decryption/provider initialization and AI SDK stream construction. |
 | `serverTimeToFirstTextMs` | Server request entry to the first model text delta. Includes request preparation and model startup. |

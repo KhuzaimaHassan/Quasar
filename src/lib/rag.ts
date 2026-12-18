@@ -17,6 +17,7 @@ export async function retrieveContext(
   workspaceId: string,
   query: string,
   onTiming?: (phase: 'ragDocumentCheckMs' | 'ragServiceRequestMs' | 'ragResponseParseMs' | 'ragQueryEmbeddingMs' | 'ragVectorSearchMs' | 'ragRerankMs' | 'ragDbPoolAcquireMs' | 'ragVectorSqlMs', durationMs: number) => void,
+  onConnectionMode?: (mode: 'session_pooler' | 'transaction_pooler' | 'direct' | 'other') => void,
 ): Promise<RetrievedChunk[]> {
   try {
     // 1. Cheaply check if the workspace has any ready documents
@@ -79,6 +80,9 @@ export async function retrieveContext(
     const parseStartedAt = performance.now()
     const data = await response.json()
     onTiming?.('ragResponseParseMs', performance.now() - parseStartedAt)
+    if (['session_pooler', 'transaction_pooler', 'direct', 'other'].includes(data?.db_connection_mode)) {
+      onConnectionMode?.(data.db_connection_mode)
+    }
     if (data?.timings_ms && typeof data.timings_ms === 'object') {
       const timingFields = [
         ['embedding_ms', 'ragQueryEmbeddingMs'],

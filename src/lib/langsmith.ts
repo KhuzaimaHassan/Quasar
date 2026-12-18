@@ -95,6 +95,7 @@ export type ChatLatencySummary = {
   modelId?: string
   provider?: string
   ragEnabled: boolean
+  ragDbConnectionMode?: 'session_pooler' | 'transaction_pooler' | 'direct' | 'other'
   attachmentCategory: 'none' | 'image' | 'document' | 'mixed' | 'other'
   requestMessageCount: number
   retrievedChunkCount: number
@@ -125,6 +126,7 @@ export function buildChatLatencyMetadata(summary: ChatLatencySummary) {
     ...(summary.modelId ? { modelId: safeLabel(summary.modelId) } : {}),
     ...(summary.provider ? { provider: safeLabel(summary.provider) } : {}),
     ragEnabled: summary.ragEnabled,
+    ...(summary.ragDbConnectionMode ? { ragDbConnectionMode: summary.ragDbConnectionMode } : {}),
     attachmentCategory: summary.attachmentCategory,
     requestMessageCount: Math.max(0, Math.min(30, Math.floor(summary.requestMessageCount))),
     retrievedChunkCount: Math.max(0, Math.min(100, Math.floor(summary.retrievedChunkCount))),
