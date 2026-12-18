@@ -149,6 +149,23 @@ async def embed_chunks(chunks: list[str]) -> list[list[float]]:
 
 ## Database Performance
 
+### Quasar RAG database round-trip investigation (December 2026)
+
+Production LangSmith samples after the database timing instrumentation showed `ragDbPoolAcquireMs` at 0 ms, while `ragVectorSqlMs` ranged from about 508 ms to 1,499 ms. This timer measures the client-side asyncpg `fetch` call: it includes the network round trip, PostgreSQL execution, and result transfer. Supabase Query Insights reports execution statistics separately. Compare the matching vector query there before changing the vector index.
+
+The current evidence does not establish that pgvector is the slow component. First determine the Render service's region and connection mode from its dashboard/environment configuration without copying credentials into logs. Supabase is in Mumbai (`ap-south-1`); Render's available nearby region is Singapore. Render documents that an existing service cannot change regions in place, so testing Singapore requires a replacement service and an explicit traffic cutover/rollback plan. Keep the existing service available until the replacement passes health and retrieval checks.
+
+Use this controlled comparison:
+
+1. Record current Render region. Successful RAG traces now include the safe `ragDbConnectionMode` enum, classified from host/port without recording the connection URL or credentials. Supabase shared pooler on `5432` is session mode, shared pooler on `6543` is transaction mode, and the project database host on `5432` is direct mode.
+2. On the current deployment, run the same query against the same ready document at least 20 times after one warm-up. Record `ragDbPoolAcquireMs`, `ragVectorSqlMs`, `ragQueryEmbeddingMs`, `ragRetrievedChunkCount`, request outcome, and matching Supabase Query Insights execution time. Report median and p95; separate cold-start/time-out samples from warm requests.
+3. If Render currently uses transaction mode, test Supabase's shared **session pooler** on port `5432` for this persistent FastAPI service. Change only Render's database connection mode, deploy, and repeat the identical workload. Keep Vercel on its transaction pooler.
+4. Do not test Supabase direct mode from Render unless the project has IPv4 support: Render documents that its services cannot make outbound IPv6 connections, while Supabase direct connections are IPv6-only by default. Session pooler is the IPv4-compatible persistent-session comparison.
+5. If the current Render service is outside Singapore, plan a replacement service in Singapore and repeat the benchmark before switching Vercel's `FASTAPI_SERVICE_URL`. Verify `/health`, an authenticated retrieval with expected chunks/citations, and rollback to the old URL before removing the old service.
+6. Only consider changing IVFFlat parameters or migrating to HNSW if Supabase-side query execution is also slow or the query plan does not use the vector index. Compare recall on a fixed query set as well as latency; an approximate index can change which chunks are returned.
+
+Do not combine the session-pooler and region changes in one comparison. Change one variable at a time so the traces show which change helped. Supabase recommends direct connections for persistent backends when IPv6 is available and session pooling for IPv4-only persistent backends; Render's current networking constraint makes session mode the applicable connection-mode experiment here. [Supabase connection guidance](https://supabase.com/docs/guides/database/connecting-to-postgres), [Render and Supabase connection guide](https://render.com/articles/how-to-connect-a-render-service-to-supabase-postgres), [Render regions](https://render.com/docs/regions), [Supabase vector indexes](https://supabase.com/docs/guides/ai/vector-indexes).
+
 ### Connection Pooling
 
 Prisma in Next.js runs in serverless functions — each function invocation can open a new DB connection. Without pooling, this exhausts the PostgreSQL connection limit quickly.

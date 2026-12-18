@@ -5,6 +5,7 @@ import asyncio
 from time import perf_counter
 
 from core.security import verify_internal_secret
+from core.db import database_connection_mode
 from core.embeddings import embed_query
 from core.retrieval import retrieve_chunks
 from core.reranking import rerank_chunks
@@ -47,7 +48,11 @@ async def retrieve_documents(req: RetrieveRequest):
         timings_ms["rerank_ms"] = round((perf_counter() - phase_started) * 1000, 2)
         
         # 4. Return the chunks
-        return {"chunks": final_chunks, "timings_ms": timings_ms}
+        return {
+            "chunks": final_chunks,
+            "timings_ms": timings_ms,
+            "db_connection_mode": database_connection_mode(),
+        }
         
     except HTTPException:
         raise

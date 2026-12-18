@@ -35,6 +35,7 @@ export async function POST(req: Request) {
   let traceModelId: string | undefined
   let traceProvider: string | undefined
   let traceRagEnabled = false
+  let traceRagDbConnectionMode: 'session_pooler' | 'transaction_pooler' | 'direct' | 'other' | undefined
   let traceAttachmentCategory: 'none' | 'image' | 'document' | 'mixed' | 'other' = 'none'
   let traceRequestMessageCount = 0
   let traceRetrievedChunkCount = 0
@@ -62,6 +63,7 @@ export async function POST(req: Request) {
         modelId: traceModelId,
         provider: traceProvider,
         ragEnabled: traceRagEnabled,
+        ragDbConnectionMode: traceRagDbConnectionMode,
         attachmentCategory: traceAttachmentCategory,
         requestMessageCount: traceRequestMessageCount,
         retrievedChunkCount: traceRetrievedChunkCount,
@@ -221,7 +223,12 @@ export async function POST(req: Request) {
     const retrievalStartedAt = performance.now()
     const memoryLookupStartedAt = performance.now()
     const retrievalPromise = (conversation.workspaceId
-        ? retrieveContext(conversation.workspaceId, userMessageContent, (name, durationMs) => { timings[name] = durationMs })
+        ? retrieveContext(
+          conversation.workspaceId,
+          userMessageContent,
+          (name, durationMs) => { timings[name] = durationMs },
+          (mode) => { traceRagDbConnectionMode = mode },
+        )
         : Promise.resolve([])).then((chunks) => {
       timings.retrievalMs = Math.max(0, performance.now() - retrievalStartedAt)
       return chunks
