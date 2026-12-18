@@ -3,6 +3,8 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     DATABASE_URL: str
+    DATABASE_POOL_MIN_SIZE: int = 1
+    DATABASE_POOL_MAX_SIZE: int = 4
     INTERNAL_SERVICE_SECRET: str
     GOOGLE_API_KEY: str
     GOOGLE_GENERATIVE_MODEL: str = "gemini-3.5-flash-lite"
