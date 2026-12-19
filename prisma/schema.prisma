@@ -49,6 +49,7 @@ model Workspace {
   updatedAt     DateTime @updatedAt
   conversations Conversation[]
   documents     Document[]
+  memories      Memory[]
 
   @@index([userId])
   @@map("workspaces")
@@ -124,6 +125,8 @@ model Memory {
   id          String   @id @default(uuid())
   userId      String
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspaceId String?
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   scope       String
   key         String
   value       String
@@ -136,8 +139,8 @@ model Memory {
   createdAt   DateTime @default(now())
   lastUpdated DateTime @updatedAt
 
-  @@unique([userId, scope, key])
   @@index([userId])
+  @@index([userId, workspaceId])
   @@index([sourceMessageId])
 }
 

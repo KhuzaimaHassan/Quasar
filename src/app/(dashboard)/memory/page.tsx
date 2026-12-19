@@ -19,8 +19,11 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useMemories, useCreateMemory, useUpdateMemory, useDeleteMemory, useClearMemories, useMemoryExtractionJobs, useRetryMemoryExtractionJob } from "@/lib/queries/memory";
 import { Memory } from "@prisma/client";
+import { useWorkspace } from "@/components/providers/workspace-provider";
 
-function MemoryRow({ memory }: { memory: Memory }) {
+type MemoryWithWorkspace = Memory & { workspace: { id: string; name: string } | null };
+
+function MemoryRow({ memory }: { memory: MemoryWithWorkspace }) {
   const { mutate: updateMemory, isPending: isUpdating } = useUpdateMemory();
   const { mutate: deleteMemory, isPending: isDeleting } = useDeleteMemory();
   const [isEditing, setIsEditing] = useState(false);
@@ -67,6 +70,9 @@ function MemoryRow({ memory }: { memory: Memory }) {
               Protected
             </span>
           )}
+          <span className="rounded border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            {memory.workspace ? `Workspace: ${memory.workspace.name}` : "User-wide"}
+          </span>
         </div>
         {isEditing ? (
           <div className="flex items-center gap-2 mt-1">
@@ -128,15 +134,17 @@ function MemoryRow({ memory }: { memory: Memory }) {
 }
 
 function AddMemoryForm() {
+  const { activeWorkspace } = useWorkspace();
   const { mutate: createMemory, isPending } = useCreateMemory();
   const [scope, setScope] = useState<"preference" | "project" | "style" | "fact">("preference");
+  const [audience, setAudience] = useState<"user" | "workspace">("user");
   const [key, setKey] = useState("");
   const [value, setValue] = useState("");
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!key.trim() || !value.trim()) return;
-    createMemory({ scope, key: key.trim(), value: value.trim() }, {
+    createMemory({ scope, key: key.trim(), value: value.trim(), workspaceId: audience === "workspace" ? activeWorkspace?.id ?? null : null }, {
       onSuccess: () => {
         setKey("");
         setValue("");
@@ -145,7 +153,7 @@ function AddMemoryForm() {
   };
 
   return (
-    <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-[150px_200px_minmax(0,1fr)_auto] items-end gap-3 p-4 bg-muted/30 rounded-lg border">
+    <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-[150px_190px_200px_minmax(0,1fr)_auto] items-end gap-3 p-4 bg-muted/30 rounded-lg border">
       <div className="flex min-w-0 flex-col gap-1.5">
         <label htmlFor="memory-scope" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground ml-1">Scope</label>
         {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
@@ -158,6 +166,16 @@ function AddMemoryForm() {
             <SelectItem value="project">Project</SelectItem>
             <SelectItem value="style">Style</SelectItem>
             <SelectItem value="fact">Fact</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <label htmlFor="memory-audience" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground ml-1">Applies to</label>
+        <Select value={audience} onValueChange={(v: "user" | "workspace") => setAudience(v)}>
+          <SelectTrigger id="memory-audience" className="w-full"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="user">User-wide</SelectItem>
+            {activeWorkspace ? <SelectItem value="workspace">{activeWorkspace.name}</SelectItem> : null}
           </SelectContent>
         </Select>
       </div>
@@ -177,7 +195,7 @@ function AddMemoryForm() {
   );
 }
 
-function MemorySection({ title, description, memories }: { title: string, description: string, memories: Memory[] }) {
+function MemorySection({ title, description, memories }: { title: string, description: string, memories: MemoryWithWorkspace[] }) {
   return (
     <div className="flex flex-col gap-4">
       <div>

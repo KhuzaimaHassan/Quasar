@@ -1,6 +1,6 @@
 # Memory
 
-Quasar uses the last 30 messages as short-term conversation context and stores long-term memories in PostgreSQL. Long-term memory belongs to the signed-in **user**, not the active workspace. Project-specific workspace memory remains a roadmap item. See [fix history](Fix-History.md) for repairs and [ADR-024](Decisions.md#adr-024-user-managed-memories-take-precedence-over-extraction) for the protection policy.
+Quasar uses the last 30 messages as short-term conversation context and stores long-term memories in PostgreSQL. A long-term memory has a category (`preference`, `project`, `style`, or `fact`) and an independent audience: user-wide or one workspace. User-wide memories are available in every chat owned by the user; workspace memories are available only in that workspace. See [fix history](Fix-History.md) for repairs and [ADR-024](Decisions.md#adr-024-user-managed-memories-take-precedence-over-extraction) for the protection policy.
 
 ## Extraction and retrieval
 
@@ -15,7 +15,9 @@ After a successful chat response, background extraction is eligible on every fif
 
 The extractor uses the server's `BACKGROUND_MODEL_ID` and Google key, never the user's BYOK key. Before the LLM call, recognizable credential patterns are redacted from the user-message copy sent for extraction; the persisted conversation remains unchanged. Each candidate must identify a source message ID and exact evidence quote. The server verifies that the source is a persisted user message from the authenticated conversation and that the quote occurs in its redacted text; the model cannot choose an arbitrary source. The quote is not copied into the Memory row. Structured output is validated; confidence must be greater than 0.6 and at most 1. Credential-like keys or values are filtered from model output and rejected again at the automatic memory storage boundary. Manual memory entry is unchanged. Retrieval, model extraction and each individual memory write retry transient failures up to three attempts with 200 ms and 400 ms backoffs. A valid empty fact list counts as a completed extraction; exhausted failures set the trigger marker to `failed`, with a safe error type and attempt count. Successful memory writes are not repeated when a different fact write fails. Failures do not fail or delay the completed chat response.
 
-At prompt construction, the API reads up to ten memories for the authenticated user with confidence at least 0.7, ordered by `lastUpdated` descending. An extracted fact between 0.6 and 0.7 can appear in Memory without entering the model prompt.
+At prompt construction, the API reads up to ten memories with confidence at least 0.7, ordered by `lastUpdated` descending. In a workspace chat, eligible rows are limited to the authenticated user's global memories plus rows for that conversation's active workspace. A chat with no workspace receives global memories only. The workspace ID is taken from the server-loaded, owned conversation, never from the chat request. An extracted fact between 0.6 and 0.7 can appear in Memory without entering the model prompt.
+
+The extractor does not generate audience scope. When persisting a candidate, the store joins its evidence message to the persisted conversation and derives the workspace from that conversation. It rejects a source if the message is not an owned user message, its evidence quote does not match, or its workspace is not owned by the conversation owner. Existing memories remain user-wide (`workspaceId IS NULL`) after migration.
 
 ## Protecting user decisions
 
@@ -31,7 +33,7 @@ New automatic rows also record `origin=extracted`, the supporting user-message I
 
 `src/lib/memory-store.ts` owns these writes. Automatic persistence uses one parameterized PostgreSQL `INSERT ... ON CONFLICT ... DO UPDATE ... WHERE "isUserManaged" = false` statement. The predicate is checked under the conflicting row's lock, so an extraction that races a manual add/edit cannot restore the old value after the manual write commits. A separate read followed by an unconditional upsert would not provide this guarantee.
 
-Uniqueness remains `(userId, scope, key)`. The flag does not expand access: API routes require Clerk authentication and check row ownership, and manual updates also include `userId` in their database predicate. Client request schemas do not accept a protection flag or confidence override.
+Uniqueness is per audience and category/key: one partial unique index covers `(userId, scope, key)` for global rows, and another covers `(userId, workspaceId, scope, key)` for workspace rows. The migration drops the old unique constraint while retaining every existing row as global. Manual creation accepts an optional workspace ID; the API verifies that workspace belongs to the authenticated user before writing. List, edit, and delete remain owner-scoped; the UI labels each row as user-wide or with its workspace name. Client request schemas do not accept a protection flag or confidence override. Deleting a workspace cascades to its scoped memories; global rows are unaffected.
 
 ## UI
 
@@ -43,7 +45,7 @@ Deleting a row or clearing memory does not erase conversation history. Later ext
 
 `20261116090000_protect_user_managed_memories` adds `Memory.isUserManaged BOOLEAN NOT NULL DEFAULT true`. `20261214110000_memory_provenance` adds nullable source and extractor fields plus an `origin` field defaulting existing rows to `legacy`; it adds a source-message foreign key with `ON DELETE SET NULL`. Existing values and confidence scores are preserved. All new automatic inserts explicitly use `isUserManaged=false` and `origin=extracted`.
 
-Apply both additive migrations **before** deploying this application version to any database it uses. Preview deployments may share a production database; a feature branch is not proof of database isolation. Follow [Deployment](Deployment.md#memory-protection-release) and never run the integration suite against an account database.
+Apply the protection, provenance, and `20261219100000_memory_workspace_scope` migrations **before** deploying this application version to any database it uses. The workspace-scope migration adds a nullable `Memory.workspaceId`, preserving old rows as global, adds the workspace foreign key/indexes, and replaces the former global-only uniqueness rule with global and workspace partial unique indexes. Preview deployments may share a production database; a feature branch is not proof of database isolation. Follow [Deployment](Deployment.md#memory-protection-release) and never run the integration suite against an account database.
 
 The old application can read the additive column, but rolling back to old code restores its old unconditional overwrite behavior. Do not treat a code rollback as retaining this protection.
 
@@ -51,7 +53,7 @@ The old application can read the additive column, but rolling back to old code r
 
 `tests/memory-protection.test.ts` covers input boundaries and runs database regressions when an isolated `TEST_DATABASE_URL` or the CI `TEST_DATABASE_*` fields are supplied. It refuses hosted database URLs.
 
-The tests exercise evidence validation against exact eligible user messages and reject forged sources or mismatched quotes before writes. PostgreSQL tests exercise automatic insert/update and persisted source provenance, source ownership, protected-row no-op, manual correction and ownership, concurrent manual/automatic first writes and edits, per-user/per-scope isolation, legacy provenance defaults, and the real migrations against temporary pre-migration tables. CI's migration job runs `npm test` against its PostgreSQL service. Without that service the integration case is explicitly skipped, not counted as a passed database check.
+The tests exercise evidence validation against exact eligible user messages and reject forged sources or mismatched quotes before writes. PostgreSQL tests exercise automatic insert/update and persisted source provenance, source ownership, protected-row no-op, manual correction and ownership, concurrent manual/automatic first writes and edits, per-user/per-scope isolation, migration preservation, and workspace extraction/retrieval isolation (including two workspaces with the same category/key). Unit tests cover owner checks and the exact chat-memory filters. CI's migration job runs `npm test` against its PostgreSQL service. Without that service the integration case is explicitly skipped, not counted as a passed database check.
 
 For browser checks, use synthetic rows: add a manual value, edit an automatic value, verify the Protected badge and persistence after reload, then check fields and badges at phone/tablet/desktop widths. A browser test with a mocked local API verifies UI behavior only; it does not prove PostgreSQL concurrency or live cloud deployment.
 

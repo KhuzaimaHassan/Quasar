@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PrismaClient } from '@prisma/client';
-import { saveExtractedMemory, saveManualMemory, updateManualMemory } from '@/lib/memory-store';
+import { getChatMemories, ownsMemoryWorkspace, saveExtractedMemory, saveManualMemory, updateManualMemory } from '@/lib/memory-store';
 import { buildSafeMemoryExtractionInput, verifyMemoryEvidence } from '@/lib/memory-extraction';
 import { isCredentialLikeMemory, redactCredentialLikeText } from '@/lib/memory-secret-filter';
 import { retryMemoryOperation } from '@/lib/memory-retry';
@@ -22,6 +22,33 @@ test('memory requests cannot opt out of protection or forge extraction metadata'
     assert.equal(createMemorySchema.safeParse({ ...manual, ...extra }).success, false);
     assert.equal(updateMemorySchema.safeParse({ value: 'Python', ...extra }).success, false);
   }
+  assert.equal(extractedMemorySchema.safeParse({ ...fact, workspaceId: randomUUID() }).success, false);
+});
+
+test('manual memory scope accepts only a nullable workspace identity', () => {
+  const base = { scope: fact.scope, key: fact.key, value: fact.value };
+  assert.equal(createMemorySchema.safeParse({ ...base, workspaceId: null }).success, true);
+  assert.equal(createMemorySchema.safeParse({ ...base, workspaceId: randomUUID() }).success, true);
+  assert.equal(createMemorySchema.safeParse({ ...base, workspaceId: 'someone-elses-workspace' }).success, false);
+});
+
+test('chat receives user-wide plus active-workspace memories only', async () => {
+  const calls: unknown[] = [];
+  const database = { memory: { findMany: async (args: unknown) => { calls.push(args); return []; } } } as unknown as Parameters<typeof getChatMemories>[2];
+  await getChatMemories('user-a', 'workspace-a', database);
+  await getChatMemories('user-a', null, database);
+  const first = calls[0] as { where: { userId: string; OR: Array<Record<string, unknown>> } };
+  assert.equal(first.where.userId, 'user-a');
+  assert.deepEqual(first.where.OR, [{ workspaceId: null }, { workspaceId: 'workspace-a' }]);
+  const second = calls[1] as { where: Record<string, unknown> };
+  assert.equal(second.where.workspaceId, null);
+  assert.equal('OR' in second.where, false);
+});
+
+test('manual workspace scope requires a workspace owned by the authenticated user', async () => {
+  const database = { workspace: { findFirst: async ({ where }: { where: { id: string; userId: string } }) => where.userId === 'owner' && where.id === 'owned' ? { id: 'owned' } : null } } as unknown as Parameters<typeof ownsMemoryWorkspace>[2];
+  assert.deepEqual(await ownsMemoryWorkspace('owner', 'owned', database), { id: 'owned' });
+  assert.equal(await ownsMemoryWorkspace('owner', 'foreign', database), null);
 });
 
 test('invalid or low-confidence extracted memories never reach persistence', async () => {
@@ -33,7 +60,7 @@ test('invalid or low-confidence extracted memories never reach persistence', asy
     { ...fact, sourceMessageId: 'foreign-id' }, { ...fact, evidenceQuote: '' },
   ]) {
     let calls = 0;
-    const database = { $queryRaw: async () => [{ content: fact.evidenceQuote }], $executeRaw: () => { calls += 1; throw new Error('Unexpected database write'); } } as unknown as Parameters<typeof saveExtractedMemory>[2];
+    const database = { $queryRaw: async () => [{ content: fact.evidenceQuote, workspaceId: null, hasWorkspace: true }], $executeRaw: () => { calls += 1; throw new Error('Unexpected database write'); } } as unknown as Parameters<typeof saveExtractedMemory>[2];
     await assert.rejects(saveExtractedMemory('owner', input as typeof fact, database), { name: 'ZodError' });
     assert.equal(calls, 0);
   }
@@ -83,13 +110,13 @@ test('credential-like extracted memories never reach persistence', async () => {
     { ...fact, value: 'gsk_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' },
   ]) {
     let calls = 0;
-    const database = { $queryRaw: async () => [{ content: fact.evidenceQuote }], $executeRaw: () => { calls += 1; return Promise.resolve(1); } } as unknown as Parameters<typeof saveExtractedMemory>[2];
+    const database = { $queryRaw: async () => [{ content: fact.evidenceQuote, workspaceId: null, hasWorkspace: true }], $executeRaw: () => { calls += 1; return Promise.resolve(1); } } as unknown as Parameters<typeof saveExtractedMemory>[2];
     assert.equal(await saveExtractedMemory('owner', input, database), 0);
     assert.equal(calls, 0);
   }
 
   let calls = 0;
-  const database = { $queryRaw: async () => [{ content: fact.evidenceQuote }], $executeRaw: () => { calls += 1; return Promise.resolve(1); } } as unknown as Parameters<typeof saveExtractedMemory>[2];
+  const database = { $queryRaw: async () => [{ content: fact.evidenceQuote, workspaceId: null, hasWorkspace: true }], $executeRaw: () => { calls += 1; return Promise.resolve(1); } } as unknown as Parameters<typeof saveExtractedMemory>[2];
   assert.equal(await saveExtractedMemory('owner', fact, database), 1);
   assert.equal(calls, 1);
 });
@@ -97,7 +124,7 @@ test('credential-like extracted memories never reach persistence', async () => {
 test('storage rejects mismatched evidence before writing', async () => {
   let writes = 0;
   const database = {
-    $queryRaw: async () => [{ content: 'A different persisted statement' }],
+    $queryRaw: async () => [{ content: 'A different persisted statement', workspaceId: null, hasWorkspace: true }],
     $executeRaw: () => { writes += 1; return Promise.resolve(1); },
   } as unknown as Parameters<typeof saveExtractedMemory>[2];
   assert.equal(await saveExtractedMemory('owner', fact, database), 0);
@@ -202,32 +229,44 @@ test('PostgreSQL protects manual memories, including concurrent edits and legacy
   try {
     const ownerConversation = await first.conversation.create({ data: { userId: owner.id, model: 'gemini-4-hydrogen' } });
     const otherConversation = await first.conversation.create({ data: { userId: other.id, model: 'gemini-4-hydrogen' } });
+    const workspaceA = await first.workspace.create({ data: { userId: owner.id, name: 'Workspace A', slug: `memory-a-${run}` } });
+    const workspaceB = await first.workspace.create({ data: { userId: owner.id, name: 'Workspace B', slug: `memory-b-${run}` } });
+    const foreignWorkspace = await first.workspace.create({ data: { userId: other.id, name: 'Foreign Workspace', slug: `memory-foreign-${run}` } });
+    const workspaceConversation = await first.conversation.create({ data: { userId: owner.id, workspaceId: workspaceA.id, model: 'gemini-4-hydrogen' } });
+    const secondWorkspaceConversation = await first.conversation.create({ data: { userId: owner.id, workspaceId: workspaceB.id, model: 'gemini-4-hydrogen' } });
+    const foreignWorkspaceConversation = await first.conversation.create({ data: { userId: other.id, workspaceId: foreignWorkspace.id, model: 'gemini-4-hydrogen' } });
     const ownerSource = await first.message.create({ data: { id: sourceMessageId, conversationId: ownerConversation.id, role: 'user', content: 'I prefer TypeScript' } });
     const otherSource = await first.message.create({ data: { conversationId: otherConversation.id, role: 'user', content: 'I prefer TypeScript' } });
+    const workspaceSource = await first.message.create({ data: { conversationId: workspaceConversation.id, role: 'user', content: 'Workspace A uses PostgreSQL' } });
+    const workspaceBSource = await first.message.create({ data: { conversationId: secondWorkspaceConversation.id, role: 'user', content: 'Workspace B uses SQLite' } });
+    const foreignWorkspaceSource = await first.message.create({ data: { conversationId: foreignWorkspaceConversation.id, role: 'user', content: 'Foreign workspace fact' } });
     await t.test('migration preserves every old value and confidence while protecting ambiguous origins', async () => {
       const migration = readFileSync('prisma/migrations/20261116090000_protect_user_managed_memories/migration.sql', 'utf8');
       const provenanceMigration = readFileSync('prisma/migrations/20261214110000_memory_provenance/migration.sql', 'utf8');
+      const workspaceMigration = readFileSync('prisma/migrations/20261219100000_memory_workspace_scope/migration.sql', 'utf8');
       await first.$transaction(async tx => {
         // This temporary pre-migration table shadows public.Memory only on this
         // transaction's connection and is dropped automatically on commit.
         // PostgreSQL requires temporary tables to reference temporary tables.
         await tx.$executeRawUnsafe('CREATE TEMPORARY TABLE "messages" ("id" TEXT PRIMARY KEY) ON COMMIT DROP');
-        await tx.$executeRawUnsafe('CREATE TEMPORARY TABLE "Memory" ("id" TEXT PRIMARY KEY, "value" TEXT NOT NULL, "confidence" DOUBLE PRECISION NOT NULL) ON COMMIT DROP');
-        await tx.$executeRaw`INSERT INTO "Memory" ("id", "value", "confidence") VALUES ('old-auto', 'Unchanged low-confidence fact', 0.65), ('old-manual', 'User correction', 1)`;
-        for (const statement of `${migration}\n${provenanceMigration}`.split(';').map(part => part.trim()).filter(Boolean)) {
+        await tx.$executeRawUnsafe('CREATE TEMPORARY TABLE "workspaces" ("id" TEXT PRIMARY KEY) ON COMMIT DROP');
+        await tx.$executeRawUnsafe('CREATE TEMPORARY TABLE "Memory" ("id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "scope" TEXT NOT NULL, "key" TEXT NOT NULL, "value" TEXT NOT NULL, "confidence" DOUBLE PRECISION NOT NULL) ON COMMIT DROP');
+        await tx.$executeRawUnsafe('CREATE UNIQUE INDEX "Memory_userId_scope_key_key" ON "Memory"("userId", "scope", "key")');
+        await tx.$executeRaw`INSERT INTO "Memory" ("id", "userId", "scope", "key", "value", "confidence") VALUES ('old-auto', 'old-user', 'fact', 'auto', 'Unchanged low-confidence fact', 0.65), ('old-manual', 'old-user', 'fact', 'manual', 'User correction', 1)`;
+        for (const statement of `${migration}\n${provenanceMigration}\n${workspaceMigration}`.split(';').map(part => part.trim()).filter(Boolean)) {
           await tx.$executeRawUnsafe(statement);
         }
-        const rows = await tx.$queryRaw<{ id: string; value: string; confidence: number; isUserManaged: boolean; origin: string; sourceMessageId: string | null; extractorVersion: string | null }[]>`SELECT * FROM "Memory" ORDER BY "id"`;
+        const rows = await tx.$queryRaw<{ id: string; value: string; confidence: number; isUserManaged: boolean; origin: string; sourceMessageId: string | null; extractorVersion: string | null; workspaceId: string | null }[]>`SELECT * FROM "Memory" ORDER BY "id"`;
         assert.deepEqual(rows, [
-          { id: 'old-auto', value: 'Unchanged low-confidence fact', confidence: 0.65, isUserManaged: true, origin: 'legacy', sourceMessageId: null, extractorVersion: null },
-          { id: 'old-manual', value: 'User correction', confidence: 1, isUserManaged: true, origin: 'legacy', sourceMessageId: null, extractorVersion: null },
+          { id: 'old-auto', userId: 'old-user', scope: 'fact', key: 'auto', value: 'Unchanged low-confidence fact', confidence: 0.65, isUserManaged: true, origin: 'legacy', sourceMessageId: null, extractorVersion: null, workspaceId: null },
+          { id: 'old-manual', userId: 'old-user', scope: 'fact', key: 'manual', value: 'User correction', confidence: 1, isUserManaged: true, origin: 'legacy', sourceMessageId: null, extractorVersion: null, workspaceId: null },
         ]);
       });
     });
 
     await t.test('new automatic facts can update, but a manual correction freezes the value and timestamp', async () => {
       assert.equal(await saveExtractedMemory(owner.id, fact, first), 1);
-      const initial = await first.memory.findUniqueOrThrow({ where: { userId_scope_key: { userId: owner.id, scope: fact.scope, key: fact.key } } });
+      const initial = await first.memory.findFirstOrThrow({ where: { userId: owner.id, workspaceId: null, scope: fact.scope, key: fact.key } });
       assert.equal(initial.isUserManaged, false);
       assert.equal(initial.origin, 'extracted');
       assert.equal(initial.sourceMessageId, ownerSource.id);
@@ -265,7 +304,7 @@ test('PostgreSQL protects manual memories, including concurrent edits and legacy
     await t.test('manual edit remains authoritative regardless of concurrent extraction order', async () => {
       const key = 'edit-race';
       await saveExtractedMemory(owner.id, { ...fact, key }, first);
-      const row = await first.memory.findUniqueOrThrow({ where: { userId_scope_key: { userId: owner.id, scope: fact.scope, key } } });
+      const row = await first.memory.findFirstOrThrow({ where: { userId: owner.id, workspaceId: null, scope: fact.scope, key } });
       await Promise.all([
         ...Array.from({ length: 12 }, (_, i) => saveExtractedMemory(owner.id, { ...fact, key, value: `Old chat ${i}` }, i % 2 ? first : second)),
         updateManualMemory(owner.id, row.id, 'Corrected by user', second),
@@ -286,6 +325,24 @@ test('PostgreSQL protects manual memories, including concurrent edits and legacy
       assert.equal(legacy.origin, 'legacy');
       assert.equal(await saveExtractedMemory(owner.id, { ...fact, scope: 'fact', key: legacy.key, value: 'Replacement' }, second), 0);
       assert.equal((await first.memory.findUniqueOrThrow({ where: { id: legacy.id } })).value, 'Keep this');
+    });
+
+    await t.test('workspace memories are derived from owned persisted conversations and isolated at retrieval', async () => {
+      const workspaceFact = { ...fact, key: 'database', value: 'PostgreSQL', sourceMessageId: workspaceSource.id, evidenceQuote: 'Workspace A uses PostgreSQL' };
+      assert.equal(await saveExtractedMemory(owner.id, workspaceFact, first), 1);
+      assert.equal(await saveExtractedMemory(owner.id, { ...workspaceFact, sourceMessageId: foreignWorkspaceSource.id, evidenceQuote: 'Foreign workspace fact' }, first), 0);
+      await saveExtractedMemory(owner.id, { ...workspaceFact, value: 'SQLite', sourceMessageId: workspaceBSource.id, evidenceQuote: 'Workspace B uses SQLite' }, first);
+      await saveManualMemory(owner.id, { scope: fact.scope, key: 'database', value: 'Global default' }, first);
+
+      const workspaceAMemories = await getChatMemories(owner.id, workspaceA.id, first);
+      const workspaceBMemories = await getChatMemories(owner.id, workspaceB.id, first);
+      const noWorkspaceMemories = await getChatMemories(owner.id, null, first);
+      assert.deepEqual(workspaceAMemories.filter(row => row.key === 'database').map(row => row.value).sort(), ['Global default', 'PostgreSQL'].sort());
+      assert.deepEqual(workspaceBMemories.filter(row => row.key === 'database').map(row => row.value).sort(), ['Global default', 'SQLite'].sort());
+      assert.deepEqual(noWorkspaceMemories.filter(row => row.key === 'database').map(row => row.value), ['Global default']);
+      const scopedRows = await first.memory.findMany({ where: { userId: owner.id, key: 'database' } });
+      assert.equal(scopedRows.some(row => row.workspaceId === foreignWorkspace.id), false);
+      assert.equal(scopedRows.length, 3);
     });
   } finally {
     await first.user.deleteMany({ where: { id: { in: [owner.id, other.id] } } });
