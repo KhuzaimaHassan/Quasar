@@ -10,7 +10,7 @@ export function useMemories() {
       if (!res.ok) {
         throw new Error('Failed to fetch memories')
       }
-      return res.json() as Promise<Memory[]>
+      return res.json() as Promise<(Memory & { workspace: { id: string; name: string } | null })[]>
     }
   })
 }

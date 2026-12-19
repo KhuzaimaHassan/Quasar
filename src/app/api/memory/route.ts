@@ -2,7 +2,7 @@ import { auth } from "@clerk/nextjs/server"
 import { NextResponse } from "next/server"
 import { db } from "@/lib/db"
 import { createMemorySchema } from "@/lib/validations/memory"
-import { saveManualMemory } from "@/lib/memory-store"
+import { ownsMemoryWorkspace, saveManualMemory } from "@/lib/memory-store"
 
 export async function GET() {
   try {
@@ -19,6 +19,7 @@ export async function GET() {
     const memories = await db.memory.findMany({
       where: { userId: user.id },
       orderBy: { createdAt: "desc" },
+      include: { workspace: { select: { id: true, name: true } } },
     })
 
     return NextResponse.json(memories)
@@ -42,6 +43,11 @@ export async function POST(req: Request) {
 
     const json = await req.json()
     const body = createMemorySchema.parse(json)
+
+    if (body.workspaceId) {
+      const workspace = await ownsMemoryWorkspace(user.id, body.workspaceId)
+      if (!workspace) return new NextResponse("Workspace not found", { status: 404 })
+    }
 
     const memory = await saveManualMemory(user.id, body)
 

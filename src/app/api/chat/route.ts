@@ -13,6 +13,7 @@ import { getGenerationErrorMessage } from '@/lib/generation-errors'
 import { createReplyRecorder } from '@/lib/chat-completion'
 import { beginRetryGeneration, claimMemoryExtractionForTurn, setGenerationCitations, settleChatGeneration } from '@/lib/chat-generation-store'
 import { processMemoryExtractionJob } from '@/lib/memory-job'
+import { getChatMemories } from '@/lib/memory-store'
 import { chatMessagesSchema, canRetryMessage } from '@/lib/validations/chat'
 import { isTracingEnabled, traceChatLatencyRequest } from '@/lib/langsmith'
 
@@ -233,12 +234,7 @@ export async function POST(req: Request) {
       timings.retrievalMs = Math.max(0, performance.now() - retrievalStartedAt)
       return chunks
     })
-    const memoryLookupPromise = db.memory.findMany({
-        where: { userId: user.id, confidence: { gte: 0.7 } },
-        orderBy: { lastUpdated: 'desc' },
-        take: 10,
-        select: { key: true, value: true },
-      }).then((memories) => {
+    const memoryLookupPromise = getChatMemories(user.id, conversation.workspaceId).then((memories) => {
         timings.memoryLookupMs = Math.max(0, performance.now() - memoryLookupStartedAt)
         return memories
       })
