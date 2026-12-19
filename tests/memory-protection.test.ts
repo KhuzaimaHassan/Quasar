@@ -250,7 +250,8 @@ test('PostgreSQL protects manual memories, including concurrent edits and legacy
         // PostgreSQL requires temporary tables to reference temporary tables.
         await tx.$executeRawUnsafe('CREATE TEMPORARY TABLE "messages" ("id" TEXT PRIMARY KEY) ON COMMIT DROP');
         await tx.$executeRawUnsafe('CREATE TEMPORARY TABLE "workspaces" ("id" TEXT PRIMARY KEY) ON COMMIT DROP');
-        await tx.$executeRawUnsafe('CREATE TEMPORARY TABLE "Memory" ("id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "scope" TEXT NOT NULL, "key" TEXT NOT NULL, "value" TEXT NOT NULL, "confidence" DOUBLE PRECISION NOT NULL, CONSTRAINT "Memory_userId_scope_key_key" UNIQUE ("userId", "scope", "key")) ON COMMIT DROP');
+        await tx.$executeRawUnsafe('CREATE TEMPORARY TABLE "Memory" ("id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "scope" TEXT NOT NULL, "key" TEXT NOT NULL, "value" TEXT NOT NULL, "confidence" DOUBLE PRECISION NOT NULL) ON COMMIT DROP');
+        await tx.$executeRawUnsafe('CREATE UNIQUE INDEX "Memory_userId_scope_key_key" ON "Memory"("userId", "scope", "key")');
         await tx.$executeRaw`INSERT INTO "Memory" ("id", "userId", "scope", "key", "value", "confidence") VALUES ('old-auto', 'old-user', 'fact', 'auto', 'Unchanged low-confidence fact', 0.65), ('old-manual', 'old-user', 'fact', 'manual', 'User correction', 1)`;
         for (const statement of `${migration}\n${provenanceMigration}\n${workspaceMigration}`.split(';').map(part => part.trim()).filter(Boolean)) {
           await tx.$executeRawUnsafe(statement);

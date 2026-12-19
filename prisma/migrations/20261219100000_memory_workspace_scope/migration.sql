@@ -1,8 +1,7 @@
 -- Existing memories remain user-wide (workspaceId NULL).
 ALTER TABLE "Memory" ADD COLUMN "workspaceId" TEXT;
 
-ALTER TABLE "Memory"
-  DROP CONSTRAINT "Memory_userId_scope_key_key";
+DROP INDEX "Memory_userId_scope_key_key";
 
 CREATE INDEX "Memory_userId_workspaceId_idx"
   ON "Memory"("userId", "workspaceId");
