@@ -234,7 +234,7 @@ export async function POST(req: Request) {
       timings.retrievalMs = Math.max(0, performance.now() - retrievalStartedAt)
       return chunks
     })
-    const memoryLookupPromise = getChatMemories(user.id, conversation.workspaceId).then((memories) => {
+    const memoryLookupPromise = getChatMemories(user.id, conversation.workspaceId, userMessageContent).then((memories) => {
         timings.memoryLookupMs = Math.max(0, performance.now() - memoryLookupStartedAt)
         return memories
       })

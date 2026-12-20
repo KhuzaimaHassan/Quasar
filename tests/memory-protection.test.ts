@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PrismaClient } from '@prisma/client';
-import { getChatMemories, ownsMemoryWorkspace, saveExtractedMemory, saveManualMemory, updateManualMemory } from '@/lib/memory-store';
+import { getChatMemories, ownsMemoryWorkspace, rankChatMemories, saveExtractedMemory, saveManualMemory, updateManualMemory } from '@/lib/memory-store';
 import { buildSafeMemoryExtractionInput, verifyMemoryEvidence } from '@/lib/memory-extraction';
 import { isCredentialLikeMemory, redactCredentialLikeText } from '@/lib/memory-secret-filter';
 import { retryMemoryOperation } from '@/lib/memory-retry';
@@ -34,15 +34,42 @@ test('manual memory scope accepts only a nullable workspace identity', () => {
 
 test('chat receives user-wide plus active-workspace memories only', async () => {
   const calls: unknown[] = [];
-  const database = { memory: { findMany: async (args: unknown) => { calls.push(args); return []; } } } as unknown as Parameters<typeof getChatMemories>[2];
-  await getChatMemories('user-a', 'workspace-a', database);
-  await getChatMemories('user-a', null, database);
+  const rows = [
+    { key: 'language', value: 'TypeScript', workspaceId: null },
+    { key: 'database', value: 'PostgreSQL', workspaceId: 'workspace-a' },
+    { key: 'database', value: 'SQLite', workspaceId: 'workspace-b' },
+  ];
+  const database = { memory: { findMany: async (args: unknown) => {
+    calls.push(args);
+    const where = (args as { where: { OR?: Array<{ workspaceId: string | null }>; workspaceId?: string | null } }).where;
+    return rows.filter(row => where.OR
+      ? where.OR.some(scope => scope.workspaceId === row.workspaceId)
+      : where.workspaceId === row.workspaceId)
+      .map(({ key, value }) => ({ key, value }));
+  } } } as unknown as Parameters<typeof getChatMemories>[3];
+  assert.deepEqual(await getChatMemories('user-a', 'workspace-a', 'PostgreSQL', database), [{ key: 'database', value: 'PostgreSQL' }]);
+  assert.deepEqual(await getChatMemories('user-a', null, 'TypeScript', database), [{ key: 'language', value: 'TypeScript' }]);
+  assert.deepEqual(await getChatMemories('user-a', 'workspace-a', 'SQLite', database), []);
   const first = calls[0] as { where: { userId: string; OR: Array<Record<string, unknown>> } };
   assert.equal(first.where.userId, 'user-a');
   assert.deepEqual(first.where.OR, [{ workspaceId: null }, { workspaceId: 'workspace-a' }]);
   const second = calls[1] as { where: Record<string, unknown> };
   assert.equal(second.where.workspaceId, null);
   assert.equal('OR' in second.where, false);
+  assert.equal((calls[0] as { take: number }).take, 100);
+});
+
+test('query-aware memory ranking selects relevant memories, preserves stable ties, and stays bounded', () => {
+  const candidates = [
+    { key: 'favorite_database', value: 'PostgreSQL for production' },
+    { key: 'preferred_language', value: 'TypeScript' },
+    { key: 'unrelated_project', value: 'Mobile design in Figma' },
+  ];
+  assert.deepEqual(rankChatMemories('How should I configure PostgreSQL for production?', candidates), [candidates[0]]);
+  assert.deepEqual(rankChatMemories('Tell me about gardening', candidates), []);
+  assert.deepEqual(rankChatMemories('TypeScript', [candidates[1], candidates[1]]), [candidates[1], candidates[1]]);
+  assert.equal(rankChatMemories('TypeScript', Array.from({ length: 20 }, (_, index) => ({ key: `language_${index}`, value: 'TypeScript' }))).length, 10);
+  assert.deepEqual(rankChatMemories('and how can I use it?', candidates), []);
 });
 
 test('manual workspace scope requires a workspace owned by the authenticated user', async () => {
@@ -334,9 +361,9 @@ test('PostgreSQL protects manual memories, including concurrent edits and legacy
       await saveExtractedMemory(owner.id, { ...workspaceFact, value: 'SQLite', sourceMessageId: workspaceBSource.id, evidenceQuote: 'Workspace B uses SQLite' }, first);
       await saveManualMemory(owner.id, { scope: fact.scope, key: 'database', value: 'Global default' }, first);
 
-      const workspaceAMemories = await getChatMemories(owner.id, workspaceA.id, first);
-      const workspaceBMemories = await getChatMemories(owner.id, workspaceB.id, first);
-      const noWorkspaceMemories = await getChatMemories(owner.id, null, first);
+      const workspaceAMemories = await getChatMemories(owner.id, workspaceA.id, 'database', first);
+      const workspaceBMemories = await getChatMemories(owner.id, workspaceB.id, 'database', first);
+      const noWorkspaceMemories = await getChatMemories(owner.id, null, 'database', first);
       assert.deepEqual(workspaceAMemories.filter(row => row.key === 'database').map(row => row.value).sort(), ['Global default', 'PostgreSQL'].sort());
       assert.deepEqual(workspaceBMemories.filter(row => row.key === 'database').map(row => row.value).sort(), ['Global default', 'SQLite'].sort());
       assert.deepEqual(noWorkspaceMemories.filter(row => row.key === 'database').map(row => row.value), ['Global default']);
