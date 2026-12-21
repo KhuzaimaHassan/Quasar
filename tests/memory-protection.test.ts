@@ -10,6 +10,7 @@ import { retryMemoryOperation } from '@/lib/memory-retry';
 import { getOwnedMemorySource } from '@/lib/memory-source';
 import { buildMemoryTraceMetadata } from '@/lib/langsmith';
 import { createMemorySchema, extractedMemorySchema, updateMemorySchema } from '@/lib/validations/memory';
+import { buildSystemPrompt } from '@/lib/rag';
 
 const sourceMessageId = randomUUID();
 const fact = { scope: 'preference' as const, key: 'language', value: 'TypeScript', confidence: 0.9, sourceMessageId, evidenceQuote: 'I prefer TypeScript' };
@@ -70,6 +71,16 @@ test('query-aware memory ranking selects relevant memories, preserves stable tie
   assert.deepEqual(rankChatMemories('TypeScript', [candidates[1], candidates[1]]), [candidates[1], candidates[1]]);
   assert.equal(rankChatMemories('TypeScript', Array.from({ length: 20 }, (_, index) => ({ key: `language_${index}`, value: 'TypeScript' }))).length, 10);
   assert.deepEqual(rankChatMemories('and how can I use it?', candidates), []);
+  const savedTestCode = { key: 'workspace_scope_browser_test_202612', value: 'WS-LLM-ALPHA-9254' };
+  assert.deepEqual(rankChatMemories('I saved a test code for this workspace. What is it?', [savedTestCode]), [savedTestCode]);
+});
+
+test('memory prompt tells the model to resolve indirect references without guessing', () => {
+  const prompt = buildSystemPrompt([], [{ key: 'workspace_scope_browser_test_202612', value: 'WS-LLM-ALPHA-9254' }]);
+  assert.match(prompt, /keys are labels; values are saved facts/);
+  assert.match(prompt, /even if the user describes it with different wording/);
+  assert.match(prompt, /Never guess a saved value/);
+  assert.match(prompt, /workspace_scope_browser_test_202612: WS-LLM-ALPHA-9254/);
 });
 
 test('manual workspace scope requires a workspace owned by the authenticated user', async () => {

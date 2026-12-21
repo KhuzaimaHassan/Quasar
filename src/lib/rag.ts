@@ -114,7 +114,8 @@ export function buildSystemPrompt(chunks: RetrievedChunk[], memories?: { key: st
   let prompt = basePrompt;
 
   if (memories && memories.length > 0) {
-    prompt += "\n\nKnown about the user:\n";
+    prompt += "\n\nSaved memory entries (keys are labels; values are saved facts):\n";
+    prompt += "Use an entry when it answers the user's question, even if the user describes it with different wording. Never guess a saved value that is not present in these entries.\n";
     for (const mem of memories) {
       prompt += `- ${mem.key}: ${mem.value}\n`;
     }
