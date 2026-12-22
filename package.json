@@ -11,6 +11,7 @@
     "test": "tsx --test tests/request-pipeline.test.ts tests/ingestion-request.test.ts tests/document-download.test.ts tests/attachment-download.test.ts tests/memory-protection.test.ts tests/chat-completion.test.ts tests/chat-generation-store.test.ts",
     "format": "prettier --write src/",
     "eval": "backend\\.venv\\Scripts\\python.exe evals/run_eval.py",
+    "eval:memory": "tsx evals/memory-relevance.ts",
     "postinstall": "prisma generate",
     "scan:secrets": "node scripts/scan-secrets.mjs",
     "prepare": "husky"

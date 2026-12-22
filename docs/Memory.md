@@ -21,6 +21,14 @@ This is a low-latency lexical baseline: it adds no model call or embedding reque
 
 The extractor does not generate audience scope. When persisting a candidate, the store joins its evidence message to the persisted conversation and derives the workspace from that conversation. It rejects a source if the message is not an owned user message, its evidence quote does not match, or its workspace is not owned by the conversation owner. Existing memories remain user-wide (`workspaceId IS NULL`) after migration.
 
+## Offline relevance evaluation
+
+Run `npm run eval:memory` to evaluate the same lexical ranker used by chat against synthetic examples. The script simulates candidate eligibility, recency ordering and the 100-row cap. It covers direct and indirect queries, paraphrases, unrelated queries, multiple matches, workspace scope and older memories. It checks that selected rows belong to the simulated user and workspace. No database or model is contacted.
+
+The initial 10 cases produced mean Recall@10 of 0.75 across the eight cases with relevant memories. Mean Precision@10 was 0.08 across all ten cases, using ten as the denominator even when fewer memories were selected. The paraphrase about brief replies missed the saved style because the wording shared no terms. The crowded case missed an older relevant memory because it fell outside the 100 most recent candidates. These results describe the synthetic set and do not measure answer quality.
+
+On one local run, median simulated filtering and ranking time was approximately 0.010 ms and p95 was 0.129 ms over 200 repetitions per case after warmup. Timings vary by machine and exclude database, network and model time. Live lookup latency remains available through `memoryLookupMs` in chat traces.
+
 ## Protecting user decisions
 
 | Operation | Result |
