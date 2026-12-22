@@ -27,9 +27,9 @@ An AI developer workspace for streaming conversations, answers with sources, and
 | :--- | :--- |
 | 💬 **Chat across providers** | Stream responses, render code, and choose a model per conversation. New chats default to Gemini 3.5 Flash-Lite; premium models, including Groq GPT-OSS 20B, require your own provider key. |
 | 📚 **Ask your documents** | Upload PDF or DOCX files—including scanned PDFs and supported embedded DOCX images—follow indexing progress, and open source citations alongside answers. |
-| 🧠 **Keep useful context** | Save and manage preferences that carry into future conversations. |
+| 🧠 **Keep useful context** | Save and manage user-wide or workspace memories. Chat selects relevant entries for each query. |
 | 🤖 **Work with agents** | Follow Planner → Coder → Reviewer runs, inspect tool activity, and approve changes before execution. |
-| 🗂️ **Separate your work** | Organize conversations, documents, and agent runs by workspace. Long-term memories are shared across your account. |
+| 🗂️ **Separate your work** | Organize conversations, documents, agent runs, and workspace memories by workspace. User-wide memories remain available across workspaces. |
 | 🔑 **Control your keys and usage** | Add encrypted provider keys in Settings and inspect recorded token and cost usage. |
 
 ## Explore the workspace
@@ -44,7 +44,7 @@ Upload files, follow their indexing status, and keep reference material together
 
 ### Memory
 
-Review and manage the preferences, project details, styles, and facts used in future conversations.
+Review and manage preferences, project details, styles, and facts. Memories can apply across your account or to one workspace. Chat ranks eligible memories against the current query.
 
 ![Quasar Memory page with the preference form and all four memory categories](public/screenshots/readme-memory.jpg)
 
@@ -104,8 +104,11 @@ Frontend checks run locally without model requests:
 npm run type-check
 npm run lint
 npm test
+npm run eval:memory
 npm run scan:secrets
 ```
+
+The memory evaluation uses synthetic data to report retrieval quality and local ranking time. See [Memory](docs/Memory.md#offline-relevance-evaluation) for the baseline and its limits.
 
 See [Contributing](docs/Contributing.md) for backend checks, responsive verification, and the branch → PR → CI workflow.
 

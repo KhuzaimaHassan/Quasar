@@ -64,7 +64,9 @@ These are improvements to existing features. Pick from this list once v1.0 is sh
 ### Memory
 - [ ] Memory confidence decay — lower confidence of old memories not recently reinforced
 - [ ] Memory import/export — JSON dump of all user memories
-- [ ] Scoped memory per workspace (some facts are project-specific, not user-wide)
+- [x] Workspace scoped memory alongside user-wide memory
+- [x] Query relevance ranking and offline synthetic evaluation (`npm run eval:memory`)
+- [ ] Evaluate improvements to paraphrase recall and older memory selection against the baseline
 
 ### Agents
 - [ ] Figma MCP tool — "implement this component from Figma" workflow (a read-only helper exists; end-to-end agent integration remains future work)

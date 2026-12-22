@@ -49,7 +49,7 @@ FastAPI handles internal document ingestion and retrieval, Gemini text embedding
 
 1. The browser submits UI messages to `POST /api/chat`.
 2. Next.js authenticates the user, checks the conversation belongs to them, and applies the chat quota.
-3. The current user message is persisted. The request context includes up to ten qualifying user-wide memories, workspace document retrieval when available, and at most the last 30 converted conversation messages.
+3. The current user message is persisted. The request ranks up to 100 eligible user-wide and active-workspace memories against the query and includes at most ten. It also retrieves workspace documents when available and includes at most the last 30 converted conversation messages. Chats without a workspace receive only user-wide memories.
 4. Document retrieval embeds the query, obtains vector candidates above the configured similarity threshold, then combines vector and BM25 ranks with reciprocal rank fusion (RRF). There is no separate learned reranker model.
 5. Next.js streams output from the model selected for the conversation and persists the resulting message, citations, completion state, and available token usage.
 

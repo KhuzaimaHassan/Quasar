@@ -88,6 +88,8 @@ The memory-protection code requires migration `20261116090000_protect_user_manag
 
 The memory-provenance code also requires `20261214110000_memory_provenance`. Review and apply it to the intended database before deploying code that reads/writes provenance. Existing rows receive `origin=legacy` and no source link; the migration does not invent or backfill source evidence. Preview deployments may share the configured database, so verify the target database explicitly.
 
+Workspace memory also requires `20261219100000_memory_workspace_scope`. Apply it before deploying the workspace memory code. Existing rows remain user-wide. The migration adds the workspace relation and replaces the old uniqueness rule with separate indexes for user-wide and workspace rows. The offline relevance evaluation requires no migration.
+
 The migration adds one Boolean column, defaults historical rows to protected and preserves values/confidence. CI verifies it in an isolated PostgreSQL service; a green migration job does not apply it to Supabase. Vercel builds do not apply it automatically either. Do not label the release live until the target migration, deployment and browser checks have all been recorded in [Fix History](Fix-History.md).
 
 For review before rollout, use an isolated migrated test database or a clearly labeled local UI fixture. Keep the review branch unmerged until release approval. Leaving the additive column in place permits old code to run, but old code does not enforce protection against background overwrites.
