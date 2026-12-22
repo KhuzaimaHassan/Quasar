@@ -266,7 +266,7 @@ Resolve a saved chat attachment. Requires authentication and conversation owners
 ### Memory
 
 #### `GET /api/memory`
-Get all memories for the authenticated user.
+Get all memories for the authenticated user, including workspace details where applicable.
 
 ```json
 // Response 200
@@ -277,11 +277,11 @@ Get all memories for the authenticated user.
 ```
 
 #### `POST /api/memory`
-Manually add or replace the authenticated user's memory for the supplied scope/key. Saves confidence 1 and `isUserManaged=true`; automatic extraction cannot replace it. The server sets these fields; they are not accepted in the request.
+Manually add or replace the authenticated user's memory for the supplied category and key. An optional `workspaceId` selects an owned workspace. Omit it or pass null for user-wide memory. Saves confidence 1 and `isUserManaged=true`.
 
 ```json
 // Request body
-{ "scope": "preference", "key": "preferred_test_framework", "value": "vitest" }
+{ "scope": "preference", "key": "preferred_test_framework", "value": "vitest", "workspaceId": null }
 ```
 
 #### `PATCH /api/memory/:id`
@@ -292,6 +292,15 @@ Delete a single memory.
 
 #### `DELETE /api/memory`
 Delete all memories for the user.
+
+#### `GET /api/memory/:id/source`
+Fetch the linked source for an owned extracted memory on demand. Returns 404 when no accessible source exists.
+
+#### `GET /api/memory/jobs`
+List recent extraction job status metadata for the authenticated user.
+
+#### `POST /api/memory/jobs/:messageId/retry`
+Request one manual retry for an eligible failed job. Returns 202 when accepted and 409 when the job cannot be retried.
 
 ---
 

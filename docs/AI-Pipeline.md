@@ -27,7 +27,7 @@ Groq is configured through the OpenAI-compatible Chat Completions endpoint with 
 The context contains:
 
 1. A system instruction with the current UTC date and the lack of live web search.
-2. Up to ten user-wide memories with confidence at least 0.7, ordered by update time.
+2. Up to ten memories ranked against the current query from the 100 most recent eligible rows. Candidates include user-wide memories and memories from the active workspace, with confidence at least 0.7. Chats without a workspace use user-wide memories only.
 3. Retrieved document chunks for the conversation's workspace, when available.
 4. The request's conversation messages converted to model-message format, capped to the last 30 entries.
 
