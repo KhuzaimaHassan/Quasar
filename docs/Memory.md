@@ -29,6 +29,22 @@ The initial 10 cases produced mean Recall@10 of 0.75 across the eight cases with
 
 On one local run, median simulated filtering and ranking time was approximately 0.010 ms and p95 was 0.129 ms over 200 repetitions per case after warmup. Timings vary by machine and exclude database, network and model time. Live lookup latency remains available through `memoryLookupMs` in chat traces.
 
+### Synonym experiment
+
+Run `npm run eval:memory:synonyms` to compare the lexical baseline with an experimental English alias map. The experiment normalizes query and memory terms before calling the same ranker. It preserves the original memory values in the result. The alias map is used only by the evaluation and does not change live chat.
+
+In one local run, Recall@10 on the original ten cases rose from 0.75 to 0.875. On the expanded fourteen cases it rose from 0.80 to 0.90, and Precision@10 rose from 0.071 to 0.079. The expanded set still produced three irrelevant selections in each version. The older memory outside the 100 candidate limit remained unavailable. The style paraphrase helped motivate the aliases, so these results need validation on new examples.
+
+For the expanded set, median simulated filtering and ranking time was about 0.008 ms for the baseline and 0.019 ms with aliases. p95 was about 0.126 ms and 0.276 ms respectively. These local measurements include normalization and exclude database, network and model time. Timing varies with machine load. Evaluate more independent queries and ambiguous terms before enabling aliases in chat.
+
+### Additional synthetic evaluation
+
+Run `npm run eval:memory:holdout` to compare the fixed alias map with the baseline on 24 additional synthetic queries. The dataset in `evals/memory-holdout-data.ts` includes paraphrases, workspace questions and unrelated prompts containing similar words. It was written after the map was fixed and is a small developer-authored set. It does not represent measured user traffic.
+
+One local run found mean Recall@10 of 0.786 for the baseline and 1.000 with aliases across 14 queries with expected memories. Mean Precision@10 across all 24 queries was 0.050 and 0.063 respectively. The baseline selected six irrelevant memories and aliases selected seven. The added false positive occurred for an HTTP response question. Both versions also selected memories for unrelated writing, editor, language and database questions.
+
+Median simulated filtering and ranking time was 0.010 ms for the baseline and 0.018 ms with aliases. p95 was 0.018 ms and 0.040 ms respectively. These measurements exclude database and model time and vary by machine. The experiment remains offline pending broader evaluation of ambiguous queries.
+
 ## Protecting user decisions
 
 | Operation | Result |

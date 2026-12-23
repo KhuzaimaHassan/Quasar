@@ -2,11 +2,11 @@ import { performance } from 'node:perf_hooks';
 import assert from 'node:assert/strict';
 import { CHAT_MEMORY_LIMIT, MEMORY_CANDIDATE_LIMIT, rankChatMemories, type ChatMemory } from '../src/lib/memory-ranking';
 
-type Memory = ChatMemory & { id: string; user: string; workspace: string | null; updated: number; confidence: number };
-type Case = { name: string; query: string; workspace: string | null; relevant: string[] };
+export type Memory = ChatMemory & { id: string; user: string; workspace: string | null; updated: number; confidence: number };
+export type Case = { name: string; query: string; workspace: string | null; relevant: string[] };
 
 // Synthetic timestamps represent relative recency. No database or model is contacted.
-const memories: Memory[] = [
+export const memories: Memory[] = [
   { id: 'language', user: 'user-a', workspace: null, key: 'preferred_language', value: 'TypeScript', updated: 30, confidence: 1 },
   { id: 'style', user: 'user-a', workspace: null, key: 'response_style', value: 'Concise bullet points', updated: 28, confidence: 1 },
   { id: 'db-a', user: 'user-a', workspace: 'alpha', key: 'database', value: 'PostgreSQL', updated: 26, confidence: 0.9 },
@@ -18,7 +18,7 @@ const memories: Memory[] = [
   { id: 'conflict', user: 'user-a', workspace: 'beta', key: 'preferred_database', value: 'SQLite', updated: 27, confidence: 1 },
 ];
 
-const cases: Case[] = [
+export const cases: Case[] = [
   { name: 'direct', query: 'What is my preferred language?', workspace: 'alpha', relevant: ['language'] },
   { name: 'paraphrase', query: 'Keep your replies brief and use bullets', workspace: null, relevant: ['style'] },
   { name: 'indirect code', query: 'I saved a test code for this workspace', workspace: 'alpha', relevant: ['code'] },
@@ -31,12 +31,12 @@ const cases: Case[] = [
 ];
 
 // Simulate the eligibility, recency ordering and candidate cap in getChatMemories.
-function selectCandidates(rows: Memory[], workspace: string | null) {
+export function selectCandidates(rows: Memory[], workspace: string | null) {
   return rows.filter(row => row.user === 'user-a' && row.confidence >= 0.7 && (row.workspace === null || (workspace !== null && row.workspace === workspace)))
     .sort((a, b) => b.updated - a.updated).slice(0, MEMORY_CANDIDATE_LIMIT);
 }
 
-const crowded = [...memories, ...Array.from({ length: 110 }, (_, i): Memory => ({
+export const crowded = [...memories, ...Array.from({ length: 110 }, (_, i): Memory => ({
   id: `recent-${i}`, user: 'user-a', workspace: 'alpha', key: `hobby_${i}`, value: `Gardening topic ${i}`, updated: 100 + i, confidence: 1,
 }))];
 
@@ -49,11 +49,12 @@ function evaluate(rows: Memory[], item: Case) {
   return { selected, hits, recall: relevant.size ? hits / relevant.size : null, precision: hits / CHAT_MEMORY_LIMIT };
 }
 
-function percentile(values: number[], fraction: number) {
+export function percentile(values: number[], fraction: number) {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)];
 }
 
+function runBaseline() {
 const rounds = 200;
 const allDurations: number[] = [];
 const results = [...cases.map(item => ({ rows: memories, item })), {
@@ -78,3 +79,6 @@ console.log(JSON.stringify({ cases: results.length, recallAt10: positive.reduce(
   precisionAt10: results.reduce((sum, row) => sum + row.precision, 0) / results.length,
   medianMs: percentile(allDurations, 0.5), p95Ms: percentile(allDurations, 0.95),
   timing: 'Synthetic candidate filtering and ranking only, milliseconds per evaluation; excludes database and model time.' }, null, 2));
+}
+
+if (require.main === module) runBaseline();

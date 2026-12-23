@@ -12,6 +12,8 @@
     "format": "prettier --write src/",
     "eval": "backend\\.venv\\Scripts\\python.exe evals/run_eval.py",
     "eval:memory": "tsx evals/memory-relevance.ts",
+    "eval:memory:synonyms": "tsx evals/memory-synonym-experiment.ts",
+    "eval:memory:holdout": "tsx evals/memory-holdout.ts",
     "postinstall": "prisma generate",
     "scan:secrets": "node scripts/scan-secrets.mjs",
     "prepare": "husky"
