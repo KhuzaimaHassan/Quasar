@@ -10,7 +10,7 @@ const aliases: Readonly<Record<string, string>> = {
   postgres: 'postgresql', javascript: 'javascript', js: 'javascript', typescript: 'typescript', ts: 'typescript',
 };
 
-function normalize(text: string) {
+export function normalize(text: string) {
   return text.replace(/[\p{L}\p{N}]+/gu, word => {
     const key = word.toLowerCase();
     return Object.prototype.hasOwnProperty.call(aliases, key) ? aliases[key] : word;

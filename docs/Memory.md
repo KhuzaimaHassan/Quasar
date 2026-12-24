@@ -45,6 +45,42 @@ One local run found mean Recall@10 of 0.786 for the baseline and 1.000 with alia
 
 Median simulated filtering and ranking time was 0.010 ms for the baseline and 0.018 ms with aliases. p95 was 0.018 ms and 0.040 ms respectively. These measurements exclude database and model time and vary by machine. The experiment remains offline pending broader evaluation of ambiguous queries.
 
+### Relevance gate experiment
+
+Run `npm run eval:memory:gate` to compare the baseline, aliases and experimental gates. The strict gate requires a personal or workspace reference, or a match outside a list of common terms. The balanced gate also admits a direct request about response style or a short question matching a two-word key. The context and request variants add further query rules. All gates run only in the evaluation, using the simulated workspace candidate filter.
+
+On the 24 previous queries, aliases achieved Recall@10 of 1.00 with seven irrelevant selections. The strict gate achieved 0.857 with zero, and the balanced gate achieved 1.00 with zero. The balanced rules were developed using these examples, so the result is optimistic.
+
+On 16 additional synthetic challenge queries, aliases achieved Recall@10 of 1.00 and Precision@10 of 0.0563 with seven irrelevant selections. The strict gate achieved 0.667 and 0.0375 with four irrelevant selections. The balanced gate achieved 0.889 and 0.0500 with seven. General questions with matching key phrases and personal wording in unrelated questions still produced irrelevant selections.
+
+The context variant was added after inspecting the challenge failures. It checks for nearby personal references, filters common teaching questions and allows some direct style or location questions. On the same 16 queries it reduced irrelevant selections to one, with Recall@10 of 0.667 and Precision@10 of 0.0375. It missed useful project and framework questions. These figures are exploratory because the variant was tuned on the challenge set.
+
+One local challenge run measured p95 filtering and ranking at 0.019 ms for aliases, 0.034 ms for the strict gate, 0.033 ms for the balanced gate and 0.033 ms for the context gate. Timings vary with load and exclude database and model calls. The challenge set is small and developer-authored. No gate is ready for live chat based on these results. Evaluate fresh contextual examples before choosing a gate.
+
+#### Request aware variant
+
+The request variant extends the context gate for explicit workspace questions, named settings and requests to apply multiple preferences. It also filters common how-to questions. On the 16 challenge queries it recovered Recall@10 from 0.667 to 1.00 and reduced irrelevant selections from one to zero. The rules were developed using those failures.
+
+On 20 additional synthetic queries with different memories, aliases scored Recall@10 of 1.00 with eight irrelevant selections. The context gate scored 0.55 with one; the request variant scored 1.00 with zero. Precision@10 for the request variant was 0.055. One local run measured p95 at 0.073 ms for the request variant and 0.048 ms for aliases. Results exclude database, network and model time.
+
+These examples were developer-authored with knowledge of the rules. The request variant uses English phrasing and a small list of common terms, and can miss unfamiliar requests or misclassify general questions. Evaluate independently labeled examples before enabling it in chat. The live ranker is unchanged.
+
+#### Focused gate and extended evaluation
+
+Run `npm run eval:memory:gate:extended` to compare the live lexical baseline, aliases, the request gate and an experimental focused gate. The command also reruns the focused gate on the earlier holdout, challenge and verification sets and a reserved validation set. All examples are synthetic and run locally.
+
+The 32 additional development queries exposed seven irrelevant selections with the request gate. The focused variant requires evidence of a request for a saved setting, an instruction to apply a preference, or a workspace question. It rejects general how-to questions before ranking. On this set, the request and focused variants both achieved Recall@10 of 0.938 and Precision@10 of 0.050, while irrelevant selections fell from seven to zero. The lexical baseline also achieved 0.938 recall with 15 irrelevant selections.
+
+| Set | Queries | Focused Recall@10 | Focused Precision@10 | Irrelevant selections |
+|---|---:|---:|---:|---:|
+| Earlier holdout | 24 | 1.000 | 0.0625 | 0 |
+| Challenge | 16 | 1.000 | 0.0563 | 0 |
+| Verification | 20 | 1.000 | 0.0550 | 0 |
+| Extended development | 32 | 0.938 | 0.0500 | 0 |
+| Reserved validation | 12 | 0.714 | 0.0417 | 0 |
+
+The reserved set missed the indirect timezone and framework requests. The earlier sets informed development, so their perfect recall is optimistic. Recall is averaged over queries with relevant memories, and precision uses ten available slots per query. In one local run focused ranking on the extended set took about 0.04 ms median and 0.11 ms p95; timings vary and exclude database, network and model time. These small synthetic sets cannot establish production quality or end-to-end latency. Keep the gate offline until broader independently labeled examples and a measured rollout support enabling it.
+
 ## Protecting user decisions
 
 | Operation | Result |
