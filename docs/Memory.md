@@ -65,6 +65,22 @@ On 20 additional synthetic queries with different memories, aliases scored Recal
 
 These examples were developer-authored with knowledge of the rules. The request variant uses English phrasing and a small list of common terms, and can miss unfamiliar requests or misclassify general questions. Evaluate independently labeled examples before enabling it in chat. The live ranker is unchanged.
 
+#### Focused gate and extended evaluation
+
+Run `npm run eval:memory:gate:extended` to compare the live lexical baseline, aliases, the request gate and an experimental focused gate. The command also reruns the focused gate on the earlier holdout, challenge and verification sets and a reserved validation set. All examples are synthetic and run locally.
+
+The 32 additional development queries exposed seven irrelevant selections with the request gate. The focused variant requires evidence of a request for a saved setting, an instruction to apply a preference, or a workspace question. It rejects general how-to questions before ranking. On this set, the request and focused variants both achieved Recall@10 of 0.938 and Precision@10 of 0.050, while irrelevant selections fell from seven to zero. The lexical baseline also achieved 0.938 recall with 15 irrelevant selections.
+
+| Set | Queries | Focused Recall@10 | Focused Precision@10 | Irrelevant selections |
+|---|---:|---:|---:|---:|
+| Earlier holdout | 24 | 1.000 | 0.0625 | 0 |
+| Challenge | 16 | 1.000 | 0.0563 | 0 |
+| Verification | 20 | 1.000 | 0.0550 | 0 |
+| Extended development | 32 | 0.938 | 0.0500 | 0 |
+| Reserved validation | 12 | 0.714 | 0.0417 | 0 |
+
+The reserved set missed the indirect timezone and framework requests. The earlier sets informed development, so their perfect recall is optimistic. Recall is averaged over queries with relevant memories, and precision uses ten available slots per query. In one local run focused ranking on the extended set took about 0.04 ms median and 0.11 ms p95; timings vary and exclude database, network and model time. These small synthetic sets cannot establish production quality or end-to-end latency. Keep the gate offline until broader independently labeled examples and a measured rollout support enabling it.
+
 ## Protecting user decisions
 
 | Operation | Result |

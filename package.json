@@ -15,6 +15,7 @@
     "eval:memory:synonyms": "tsx evals/memory-synonym-experiment.ts",
     "eval:memory:holdout": "tsx evals/memory-holdout.ts",
     "eval:memory:gate": "tsx evals/memory-gate-experiment.ts",
+    "eval:memory:gate:extended": "tsx evals/memory-gate-extended.ts",
     "postinstall": "prisma generate",
     "scan:secrets": "node scripts/scan-secrets.mjs",
     "prepare": "husky"

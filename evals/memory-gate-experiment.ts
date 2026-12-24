@@ -53,7 +53,7 @@ function rankWithBalancedGate(query: string, candidates: Memory[]): Memory[] {
 
 // Refined after inspecting challenge failures. Requires a nearby personal
 // reference and filters common teaching questions. Evaluate on fresh data next.
-function rankWithContextGate(query: string, candidates: Memory[]): Memory[] {
+export function rankWithContextGate(query: string, candidates: Memory[]): Memory[] {
   const words: string[] = normalize(query).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const generalLesson = /^\s*(?:explain|teach|define|describe|how (?:do|can|does)|what is (?:a|an|the))\b/i.test(query);
   const eligible = candidates.filter(memory => {
@@ -73,7 +73,7 @@ function rankWithContextGate(query: string, candidates: Memory[]): Memory[] {
 }
 
 // Extend the context gate for explicit workspace and saved-setting requests.
-function rankWithRequestGate(query: string, candidates: Memory[]): Memory[] {
+export function rankWithRequestGate(query: string, candidates: Memory[]): Memory[] {
   const accepted = new Set(rankWithContextGate(query, candidates));
   const queryTerms = terms(query);
   const howTo = /^\s*how (?:do|can|does) (?:i|we|one) (?:use|learn|build|write|create|implement)\b/i.test(query);
@@ -94,6 +94,37 @@ function rankWithRequestGate(query: string, candidates: Memory[]): Memory[] {
   return rankWithAliases(query, eligible);
 }
 
+// Experimental intent check. Generic topic/value matches alone do not establish
+// that a user is asking about a saved setting.
+export function rankWithFocusedGate(query: string, candidates: Memory[]): Memory[] {
+  const text = normalize(query).toLowerCase().trim();
+  // A tutorial question can contain "do I use" without asking for a saved fact.
+  if (/^how (?:do|can|does|to)\b/.test(text) && !/^how (?:do|did) (?:i|we) prefer\b/.test(text)) return [];
+  const recall = /\b(?:did|do|have|had) (?:i|we) (?:save|prefer|choose|pick|set|store|request|use|deploy)\b/.test(text)
+    || /^remind me\b/.test(text);
+  const instruction = /^(?:please\s+)?(?:use|apply|follow) (?:my|our)\b/.test(text)
+    || /^(?:please\s+)?(?:keep|make) (?:your |the )?(?:response|replies|reply|answers?)\b/.test(text);
+  const workspaceQuestion = /^(?:which|what|where|is)\b.*\b(?:this|our) (?:workspace|project)\b/.test(text)
+    || /^(?:name|show|list|tell me)\b.*\bthis (?:workspace|project)\b/.test(text);
+  const settingQuestion = /^(?:what|which|where|is|should)\b/.test(text)
+    && (/\b(?:my|our)\b/.test(text)
+      || /^(?:where is the|what is the) (?:deployment|project) (?:region|database)\b/.test(text)
+      || /^should (?:measurements|responses) use\b/.test(text));
+  const namedRequest = /^(?:please\s+)?(?:name|show|list|tell me)\b/.test(text);
+  const valueQuestion = /^does (?:the|this|our)\b.*\buse\b/.test(text);
+  if (!(recall || instruction || workspaceQuestion || settingQuestion || namedRequest || valueQuestion
+    || /^how (?:do|did) (?:i|we) prefer\b/.test(text))) return [];
+  const requested = new Set(rankWithRequestGate(query, candidates));
+  const queryTerms = terms(text);
+  const eligible = candidates.filter(memory => requested.has(memory)
+    || (recall || instruction || workspaceQuestion || /^how (?:do|did) (?:i|we) prefer\b/.test(text))
+      && [...terms(memory.key)].some(term => queryTerms.has(term))
+    || valueQuestion && [...terms(memory.key)].every(term => queryTerms.has(term))
+      && [...terms(memory.value)].some(term => queryTerms.has(term)));
+  return rankWithAliases(query, eligible);
+}
+
+if (require.main === module) {
 const scenarios: Scenario[] = holdoutCases.map(item => ({ rows: holdoutMemories, item }));
 const plain = evaluate(scenarios, baseline);
 const aliases = evaluate(scenarios, rankWithAliases);
@@ -134,3 +165,4 @@ console.table(verificationCases.map((item, i) => ({ case: item.name, expected: i
   request: verificationRequest.rows[i].selected.join(', ') })));
 console.log(JSON.stringify({ verificationCases: verification.length, aliases: verificationAliases.summary,
   context: verificationContext.summary, request: verificationRequest.summary }, null, 2));
+}
