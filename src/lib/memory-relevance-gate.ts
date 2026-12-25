@@ -1,0 +1,130 @@
+import { rankChatMemories, type ChatMemory } from './memory-ranking'
+
+type GateMemory = ChatMemory & { workspace: string | null }
+export type MemoryGateMode = 'off' | 'shadow' | 'on'
+export type MemoryGateMetrics = {
+  mode: MemoryGateMode
+  gateMs: number
+  baselineCount: number
+  gatedCount: number
+}
+
+// Keep normalization aligned with the offline synonym experiment.
+const aliases: Readonly<Record<string, string>> = {
+  replies: 'response', reply: 'response', responses: 'response', answers: 'response', answer: 'response',
+  brief: 'concise', shorter: 'concise', bullets: 'bullet', bulleted: 'bullet', points: 'point',
+  postgres: 'postgresql', javascript: 'javascript', js: 'javascript', typescript: 'typescript', ts: 'typescript',
+}
+
+function normalize(text: string) {
+  return text.replace(/[\p{L}\p{N}]+/gu, word => {
+    const key = word.toLowerCase()
+    return Object.prototype.hasOwnProperty.call(aliases, key) ? aliases[key] : word
+  })
+}
+
+function terms(text: string) {
+  return new Set((normalize(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter(word => word.length >= 3))
+}
+
+function rankWithAliases(query: string, candidates: GateMemory[]): GateMemory[] {
+  const originals = new Map<ChatMemory, GateMemory>()
+  const normalized = candidates.map(memory => {
+    const entry = { key: normalize(memory.key), value: normalize(memory.value) }
+    originals.set(entry, memory)
+    return entry
+  })
+  return rankChatMemories(normalize(query), normalized).map(entry => originals.get(entry)!)
+}
+
+const commonTerms = new Set([
+  'about', 'answer', 'answers', 'response', 'reply', 'concise', 'bullet', 'point', 'format',
+  'style', 'tone', 'writing', 'language', 'default', 'preferred', 'prefer', 'editor', 'code',
+  'database', 'engine', 'runtime', 'browser', 'test', 'framework', 'region', 'deployment',
+  'units', 'measurement', 'measurements', 'workspace', 'project', 'saved', 'use',
+])
+
+function contextGate(query: string, candidates: GateMemory[]): GateMemory[] {
+  const words: string[] = normalize(query).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+  const generalLesson = /^\s*(?:explain|teach|define|describe|how (?:do|can|does)|what is (?:a|an|the))\b/i.test(query)
+  const eligible = candidates.filter(memory => {
+    const key = terms(memory.key)
+    const nearbyPersonal = words.some((word, index) =>
+      ['my', 'our', 'this'].includes(word) && words.slice(index + 1, index + 4).some(next => key.has(next)))
+    const personal = nearbyPersonal || /\b(?:did|do|have) (?:i|we) (?:save|prefer|choose|pick|set|store|request|use)\b/i.test(query)
+    if (generalLesson && !personal) return false
+    if (personal) return true
+    const styleRequest = /^\s*(?:please\s+)?(?:keep|make)\s+(?:(?:your|the)\s+)?(?:repl(?:y|ies)|responses?|answers?)\b/i.test(query)
+    const styleKey = [...key].some(term => ['style', 'format', 'response'].includes(term))
+    const locationQuestion = /^\s*where is the\b/i.test(query) && key.size === 2 && [...key].every(term => terms(query).has(term))
+    return (styleRequest && styleKey) || locationQuestion ||
+      [...terms(memory.value)].some(term => !commonTerms.has(term) && words.includes(term))
+  })
+  return rankWithAliases(query, eligible)
+}
+
+function requestGate(query: string, candidates: GateMemory[]): GateMemory[] {
+  const accepted = new Set(contextGate(query, candidates))
+  const queryTerms = terms(query)
+  const howTo = /^\s*how (?:do|can|does) (?:i|we|one) (?:use|learn|build|write|create|implement)\b/i.test(query)
+  const workspaceRequest = /\bthis (?:workspace|project)\b/i.test(query)
+  const namedSetting = /^\s*(?:please\s+)?(?:name|show|list|tell me)\b/i.test(query)
+  const reminder = /^\s*remind me\b/i.test(query)
+  const applyPreferences = /^\s*(?:please\s+)?(?:apply|use|follow) (?:my|our)\b/i.test(query)
+  const eligible = candidates.filter(memory => {
+    const key = [...terms(memory.key)]
+    const keyMatches = key.filter(term => queryTerms.has(term))
+    if (howTo && !/\b(?:my|our)\s+\w+/i.test(query)) return false
+    return accepted.has(memory) || (keyMatches.length > 0 && (
+      (memory.workspace !== null && workspaceRequest) || reminder ||
+      (memory.workspace !== null && namedSetting && keyMatches.length === key.length) ||
+      (applyPreferences && keyMatches.length === key.length)
+    ))
+  })
+  return rankWithAliases(query, eligible)
+}
+
+/** The focused offline experiment, applied only to already selected candidates. */
+export function rankWithFocusedMemoryGate(query: string, candidates: GateMemory[]): GateMemory[] {
+  const text = normalize(query).toLowerCase().trim()
+  if (/^how (?:do|can|does|to)\b/.test(text) && !/^how (?:do|did) (?:i|we) prefer\b/.test(text)) return []
+  const recall = /\b(?:did|do|have|had) (?:i|we) (?:save|prefer|choose|pick|set|store|request|use|deploy)\b/.test(text)
+    || /^remind me\b/.test(text)
+  const instruction = /^(?:please\s+)?(?:use|apply|follow) (?:my|our)\b/.test(text)
+    || /^(?:please\s+)?(?:keep|make) (?:your |the )?(?:response|replies|reply|answers?)\b/.test(text)
+  const workspaceQuestion = /^(?:which|what|where|is)\b.*\b(?:this|our) (?:workspace|project)\b/.test(text)
+    || /^(?:name|show|list|tell me)\b.*\bthis (?:workspace|project)\b/.test(text)
+  const settingQuestion = /^(?:what|which|where|is|should)\b/.test(text)
+    && (/\b(?:my|our)\b/.test(text)
+      || /^(?:where is the|what is the) (?:deployment|project) (?:region|database)\b/.test(text)
+      || /^should (?:measurements|responses) use\b/.test(text))
+  const namedRequest = /^(?:please\s+)?(?:name|show|list|tell me)\b/.test(text)
+  const valueQuestion = /^does (?:the|this|our)\b.*\buse\b/.test(text)
+  const preferQuestion = /^how (?:do|did) (?:i|we) prefer\b/.test(text)
+  if (!(recall || instruction || workspaceQuestion || settingQuestion || namedRequest || valueQuestion || preferQuestion)) return []
+  const requested = new Set(requestGate(query, candidates))
+  const queryTerms = terms(text)
+  const eligible = candidates.filter(memory => requested.has(memory)
+    || (recall || instruction || workspaceQuestion || preferQuestion)
+      && [...terms(memory.key)].some(term => queryTerms.has(term))
+    || valueQuestion && [...terms(memory.key)].every(term => queryTerms.has(term))
+      && [...terms(memory.value)].some(term => queryTerms.has(term)))
+  return rankWithAliases(query, eligible)
+}
+
+export function memoryGateMode(value: string | undefined): MemoryGateMode {
+  return value === 'shadow' || value === 'on' ? value : 'off'
+}
+
+/** Shadow mode measures the gate while returning the existing baseline. */
+export function selectChatMemories(query: string, candidates: GateMemory[], mode: MemoryGateMode) {
+  if (mode === 'off') return { memories: rankChatMemories(query, candidates), metrics: undefined }
+  const started = performance.now()
+  const gated = rankWithFocusedMemoryGate(query, candidates)
+  const gateMs = performance.now() - started
+  const baseline = mode === 'shadow' ? rankChatMemories(query, candidates) : undefined
+  return {
+    memories: mode === 'on' ? gated : baseline!,
+    metrics: { mode, gateMs, baselineCount: baseline?.length ?? rankChatMemories(query, candidates).length, gatedCount: gated.length },
+  }
+}

@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { rankChatMemories } from '../src/lib/memory-ranking'
+import { memoryGateMode, rankWithFocusedMemoryGate, selectChatMemories } from '../src/lib/memory-relevance-gate'
+import { rankWithFocusedGate } from '../evals/memory-gate-experiment'
+import { holdoutCases, holdoutMemories } from '../evals/memory-holdout-data'
+import { gateChallenge } from '../evals/memory-gate-challenge'
+import { verificationCases, verificationMemories } from '../evals/memory-gate-verification'
+import { extendedCases, extendedMemories, validationCases, validationMemories } from '../evals/memory-gate-extended-data'
+import { selectCandidates } from '../evals/memory-relevance'
+import { getChatMemories } from '../src/lib/memory-store'
+
+test('production gate matches the offline experiment on all synthetic sets', () => {
+  for (const [cases, rows] of [
+    [holdoutCases, holdoutMemories], [gateChallenge, holdoutMemories],
+    [verificationCases, verificationMemories], [extendedCases, extendedMemories],
+    [validationCases, validationMemories],
+  ] as const) {
+    for (const item of cases) {
+      const candidates = selectCandidates(rows, item.workspace)
+      const selected = rankWithFocusedMemoryGate(item.query, candidates)
+      assert.deepEqual(selected, rankWithFocusedGate(item.query, candidates), item.name)
+      assert.ok(selected.every(row => row.workspace === null || row.workspace === item.workspace), item.name)
+    }
+  }
+})
+
+test('gate rollout defaults to baseline and shadow never changes selected memories', () => {
+  const candidates = [
+    { key: 'database_engine', value: 'PostgreSQL', workspace: 'atlas' },
+    { key: 'response_format', value: 'Numbered steps', workspace: null },
+  ]
+  const query = 'Explain how a database engine works'
+  assert.equal(memoryGateMode(undefined), 'off')
+  assert.equal(memoryGateMode('unexpected'), 'off')
+  assert.equal(memoryGateMode('shadow'), 'shadow')
+  assert.equal(memoryGateMode('on'), 'on')
+  const baseline = rankChatMemories(query, candidates)
+  assert.ok(baseline.length > 0)
+  assert.deepEqual(selectChatMemories(query, candidates, 'off'), { memories: baseline, metrics: undefined })
+  const shadow = selectChatMemories(query, candidates, 'shadow')
+  assert.deepEqual(shadow.memories, baseline)
+  assert.equal(shadow.metrics?.gatedCount, 0)
+  assert.equal(shadow.metrics?.baselineCount, baseline.length)
+  const on = selectChatMemories(query, candidates, 'on')
+  assert.deepEqual(on.memories, [])
+  assert.equal(on.metrics?.mode, 'on')
+})
+
+test('chat retrieval applies the configured gate and reports aggregate metrics', async () => {
+  const previous = process.env.MEMORY_RELEVANCE_GATE_MODE
+  const database = { memory: { findMany: async () => [
+    { key: 'database_engine', value: 'PostgreSQL', workspaceId: 'atlas' },
+  ] } } as unknown as Parameters<typeof getChatMemories>[3]
+  const metrics: Array<{ mode: string; baselineCount: number; gatedCount: number }> = []
+  try {
+    process.env.MEMORY_RELEVANCE_GATE_MODE = 'shadow'
+    const shadow = await getChatMemories('user-a', 'atlas', 'Explain how a database engine works', database,
+      result => metrics.push(result))
+    assert.equal(shadow.length, 1)
+    assert.equal(metrics[0].mode, 'shadow')
+    assert.equal(metrics[0].gatedCount, 0)
+    process.env.MEMORY_RELEVANCE_GATE_MODE = 'on'
+    const enabled = await getChatMemories('user-a', 'atlas', 'Explain how a database engine works', database,
+      result => metrics.push(result))
+    assert.deepEqual(enabled, [])
+    assert.equal(metrics[1].mode, 'on')
+  } finally {
+    if (previous === undefined) delete process.env.MEMORY_RELEVANCE_GATE_MODE
+    else process.env.MEMORY_RELEVANCE_GATE_MODE = previous
+  }
+})

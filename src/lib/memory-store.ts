@@ -5,7 +5,8 @@ import type { ExtractedFact } from '@/lib/memory-extraction';
 import { isCredentialLikeMemory, redactCredentialLikeText } from '@/lib/memory-secret-filter';
 import { BACKGROUND_MODEL_ID } from '@/lib/models';
 import type { Memory } from '@prisma/client';
-import { MEMORY_CANDIDATE_LIMIT, rankChatMemories } from '@/lib/memory-ranking';
+import { MEMORY_CANDIDATE_LIMIT } from '@/lib/memory-ranking';
+import { memoryGateMode, selectChatMemories, type MemoryGateMetrics } from '@/lib/memory-relevance-gate';
 export { rankChatMemories } from '@/lib/memory-ranking';
 
 type MemoryDatabase = Pick<typeof db, 'memory' | '$executeRaw' | '$queryRaw'>;
@@ -43,7 +44,8 @@ export function updateManualMemory(userId: string, id: string, value: string, da
   });
 }
 
-export async function getChatMemories(userId: string, workspaceId: string | null, query: string, database: MemoryDatabase = db) {
+export async function getChatMemories(userId: string, workspaceId: string | null, query: string, database: MemoryDatabase = db,
+  reportGate?: (metrics: MemoryGateMetrics) => void) {
   const candidates = await database.memory.findMany({
     where: {
       userId,
@@ -54,9 +56,13 @@ export async function getChatMemories(userId: string, workspaceId: string | null
     },
     orderBy: { lastUpdated: 'desc' },
     take: MEMORY_CANDIDATE_LIMIT,
-    select: { key: true, value: true },
+    select: { key: true, value: true, workspaceId: true },
   });
-  return rankChatMemories(query, candidates);
+  const result = selectChatMemories(query, candidates.map(({ key, value, workspaceId }) => ({
+    key, value, workspace: workspaceId ?? null,
+  })), memoryGateMode(process.env.MEMORY_RELEVANCE_GATE_MODE));
+  if (result.metrics) reportGate?.(result.metrics);
+  return result.memories.map(({ key, value }) => ({ key, value }));
 }
 
 export async function saveExtractedMemory(userId: string, input: ExtractedFact, database: MemoryDatabase = db) {
