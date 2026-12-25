@@ -19,6 +19,14 @@ At prompt construction, the API reads at most 100 candidate memories with confid
 
 This is a low-latency lexical baseline: it adds no model call or embedding request, bounds database candidates to 100 and prompt memories to ten, and records only lookup duration and selected count in chat telemetry. The prompt identifies keys as labels and tells the model to use a provided entry when it answers an indirectly worded question, while forbidding guessed saved values. This adds only a short instruction when memories are selected. It can still miss paraphrases and semantic matches with no shared terms (for example, “JS” versus “JavaScript”); it also does not prove answer quality. Synthetic tests cover exact/overlapping terms, no-match omission, stable tie ordering, the ten-memory cap, workspace/global filtering, and indirect-reference prompt guidance. Revisit the scorer only after an evaluation set from representative queries shows a measurable recall or relevance problem.
 
+### Production gate rollout
+
+The focused gate is available through `MEMORY_RELEVANCE_GATE_MODE`. The default `off` preserves the lexical baseline. Set `shadow` to evaluate the focused gate on the same bounded candidates while returning baseline memories. Set `on` to return gated memories. Unrecognized values fall back to `off`. Changing the environment requires a new deployment.
+
+Start with shadow mode and compare `memoryGateMs`, `memoryGateBaselineCount`, `memoryGateSelectedCount` and `memoryLookupMs` in LangSmith's chat request traces. Counts alone cannot measure relevance. Use labeled synthetic queries or an appropriately approved evaluation set to check missed and irrelevant memories, especially indirect requests. The reserved offline set achieved 71.4% recall, so review this tradeoff before enabling `on`. Shadow mode adds local ranking work but makes no extra database or model calls. Roll back by setting the mode to `off` and redeploying.
+
+Run `npm run eval:memory:gate:extended` and `npm test` locally. The production gate is checked for parity with the offline experiment across all synthetic sets. Trace metadata contains counts and timings, not query text or memory values.
+
 The extractor does not generate audience scope. When persisting a candidate, the store joins its evidence message to the persisted conversation and derives the workspace from that conversation. It rejects a source if the message is not an owned user message, its evidence quote does not match, or its workspace is not owned by the conversation owner. Existing memories remain user-wide (`workspaceId IS NULL`) after migration.
 
 ## Offline relevance evaluation

@@ -14,6 +14,7 @@ import { createReplyRecorder } from '@/lib/chat-completion'
 import { beginRetryGeneration, claimMemoryExtractionForTurn, setGenerationCitations, settleChatGeneration } from '@/lib/chat-generation-store'
 import { processMemoryExtractionJob } from '@/lib/memory-job'
 import { getChatMemories } from '@/lib/memory-store'
+import type { MemoryGateMetrics } from '@/lib/memory-relevance-gate'
 import { chatMessagesSchema, canRetryMessage } from '@/lib/validations/chat'
 import { isTracingEnabled, traceChatLatencyRequest } from '@/lib/langsmith'
 
@@ -41,6 +42,7 @@ export async function POST(req: Request) {
   let traceRequestMessageCount = 0
   let traceRetrievedChunkCount = 0
   let traceMemoryCount = 0
+  let traceMemoryGate: Omit<MemoryGateMetrics, 'gateMs'> | undefined
   const recordDuration = (name: string, startedAt: number) => {
     timings[name] = Math.max(0, performance.now() - startedAt)
   }
@@ -69,6 +71,7 @@ export async function POST(req: Request) {
         requestMessageCount: traceRequestMessageCount,
         retrievedChunkCount: traceRetrievedChunkCount,
         memoryCount: traceMemoryCount,
+        memoryGate: traceMemoryGate,
         timings,
       }))
     } catch (error) {
@@ -234,7 +237,10 @@ export async function POST(req: Request) {
       timings.retrievalMs = Math.max(0, performance.now() - retrievalStartedAt)
       return chunks
     })
-    const memoryLookupPromise = getChatMemories(user.id, conversation.workspaceId, userMessageContent).then((memories) => {
+    const memoryLookupPromise = getChatMemories(user.id, conversation.workspaceId, userMessageContent, undefined, (metrics) => {
+      timings.memoryGateMs = metrics.gateMs
+      traceMemoryGate = { mode: metrics.mode, baselineCount: metrics.baselineCount, gatedCount: metrics.gatedCount }
+    }).then((memories) => {
         timings.memoryLookupMs = Math.max(0, performance.now() - memoryLookupStartedAt)
         return memories
       })

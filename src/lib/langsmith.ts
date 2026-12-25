@@ -100,6 +100,7 @@ export type ChatLatencySummary = {
   requestMessageCount: number
   retrievedChunkCount: number
   memoryCount: number
+  memoryGate?: { mode: 'off' | 'shadow' | 'on'; baselineCount: number; gatedCount: number }
   timings: Record<string, number | undefined>
 }
 
@@ -112,7 +113,9 @@ const safeLabel = (value: string | undefined, fallback = 'unknown') =>
 export function buildChatLatencyMetadata(summary: ChatLatencySummary) {
   const timings = Object.fromEntries(
     Object.entries(summary.timings).flatMap(([key, value]) => {
-      const safeValue = safeMetric(value)
+        const safeValue = key === 'memoryGateMs' && typeof value === 'number' && Number.isFinite(value)
+          ? Math.round(Math.max(0, Math.min(180_000, value)) * 1000) / 1000
+          : safeMetric(value)
       return safeValue === undefined || !/^[a-zA-Z][a-zA-Z0-9]{0,47}Ms$/.test(key) ? [] : [[key, safeValue]]
     }),
   )
@@ -131,6 +134,11 @@ export function buildChatLatencyMetadata(summary: ChatLatencySummary) {
     requestMessageCount: Math.max(0, Math.min(30, Math.floor(summary.requestMessageCount))),
     retrievedChunkCount: Math.max(0, Math.min(100, Math.floor(summary.retrievedChunkCount))),
     memoryCount: Math.max(0, Math.min(10, Math.floor(summary.memoryCount))),
+    ...(summary.memoryGate ? {
+      memoryGateMode: summary.memoryGate.mode,
+      memoryGateBaselineCount: Math.max(0, Math.min(10, Math.floor(summary.memoryGate.baselineCount))),
+      memoryGateSelectedCount: Math.max(0, Math.min(10, Math.floor(summary.memoryGate.gatedCount))),
+    } : {}),
     ...timings,
   }
 }
