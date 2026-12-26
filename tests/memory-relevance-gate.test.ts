@@ -9,6 +9,7 @@ import { verificationCases, verificationMemories } from '../evals/memory-gate-ve
 import { extendedCases, extendedMemories, validationCases, validationMemories } from '../evals/memory-gate-extended-data'
 import { selectCandidates } from '../evals/memory-relevance'
 import { getChatMemories } from '../src/lib/memory-store'
+import { refinementCases, refinementMemories } from '../evals/memory-gate-refinement-data'
 
 test('production gate matches the offline experiment on all synthetic sets', () => {
   for (const [cases, rows] of [
@@ -68,5 +69,15 @@ test('chat retrieval applies the configured gate and reports aggregate metrics',
   } finally {
     if (previous === undefined) delete process.env.MEMORY_RELEVANCE_GATE_MODE
     else process.env.MEMORY_RELEVANCE_GATE_MODE = previous
+  }
+})
+
+test('personal setting requests exclude unrelated topic memories', () => {
+  for (const name of ['my application', 'mixed topic', 'question with topic', 'apply two']) {
+    const item = refinementCases.find(candidate => candidate.name === name)!
+    const candidates = selectCandidates(refinementMemories, item.workspace)
+    const selected = rankWithFocusedMemoryGate(item.query, candidates)
+    assert.deepEqual(selected.map(memory => candidates.find(row => row === memory)?.id).sort(),
+      [...item.relevant].sort(), name)
   }
 })
