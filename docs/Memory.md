@@ -27,6 +27,14 @@ Start with shadow mode and compare `memoryGateMs`, `memoryGateBaselineCount`, `m
 
 Run `npm run eval:memory:gate:extended` and `npm test` locally. The production gate is checked for parity with the offline experiment across all synthetic sets. Trace metadata contains counts and timings, not query text or memory values.
 
+#### Personal-setting refinement
+
+The gate now limits explicit personal-setting requests to the setting named in the request. For example, asking to use a writing tone while explaining a database should select the tone, without selecting the database solely because the topic mentions it. A request for a database connection string should not select a database engine based on the word “database” alone.
+
+Run `npm run eval:memory:gate:refinement` for the synthetic comparison. On 24 development queries, the lexical baseline selected 17 irrelevant memories, the previous gate selected 3, and the refined gate selected 0. Both gate versions had Recall@10 of 1.00 on those queries. On 10 reserved queries, the refined gate had Recall@10 of 0.80 and zero irrelevant selections, missing an indirect units request. One local run measured about 0.025 ms median and 0.047 ms p95 for the reserved gate, excluding database and model time.
+
+These examples are synthetic and the development set informed the change. Continue using shadow mode for a measured rollout; the results do not establish live answer quality or latency. The gate remains controlled by `MEMORY_RELEVANCE_GATE_MODE`.
+
 The extractor does not generate audience scope. When persisting a candidate, the store joins its evidence message to the persisted conversation and derives the workspace from that conversation. It rejects a source if the message is not an owned user message, its evidence quote does not match, or its workspace is not owned by the conversation owner. Existing memories remain user-wide (`workspaceId IS NULL`) after migration.
 
 ## Offline relevance evaluation

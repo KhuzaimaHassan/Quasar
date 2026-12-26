@@ -84,6 +84,20 @@ function requestGate(query: string, candidates: GateMemory[]): GateMemory[] {
   return rankWithAliases(query, eligible)
 }
 
+// Limit personal-setting requests to the setting phrases themselves. Topic
+// words later in the request can describe the task without requesting a memory.
+function personalSettingHeads(text: string): Set<string> | null {
+  const match = text.match(/^(?:please\s+)?(?:use|apply|follow) (?:my|our)\s+(.+)$/
+    ) ?? text.match(/^(?:what|which|where) (?:is|are) (?:my|our)\s+(.+)$/)
+  if (!match) return null
+  const phrase = match[1].split(/\b(?:to|for|in|on|of|about|with|that|which|should|do|did|is|are)\b|[?!.;,]/, 1)[0]
+  const heads = phrase.split(/\band\b/).flatMap(part => {
+    const words = normalize(part).match(/[\p{L}\p{N}]+/gu) ?? []
+    return words.length ? [words[words.length - 1]] : []
+  })
+  return heads.length ? new Set(heads) : null
+}
+
 /** The focused offline experiment, applied only to already selected candidates. */
 export function rankWithFocusedMemoryGate(query: string, candidates: GateMemory[]): GateMemory[] {
   const text = normalize(query).toLowerCase().trim()
@@ -104,11 +118,12 @@ export function rankWithFocusedMemoryGate(query: string, candidates: GateMemory[
   if (!(recall || instruction || workspaceQuestion || settingQuestion || namedRequest || valueQuestion || preferQuestion)) return []
   const requested = new Set(requestGate(query, candidates))
   const queryTerms = terms(text)
-  const eligible = candidates.filter(memory => requested.has(memory)
+  const heads = personalSettingHeads(text)
+  const eligible = candidates.filter(memory => (!heads || [...terms(memory.key)].some(term => heads.has(term))) && (requested.has(memory)
     || (recall || instruction || workspaceQuestion || preferQuestion)
       && [...terms(memory.key)].some(term => queryTerms.has(term))
     || valueQuestion && [...terms(memory.key)].every(term => queryTerms.has(term))
-      && [...terms(memory.value)].some(term => queryTerms.has(term)))
+      && [...terms(memory.value)].some(term => queryTerms.has(term))))
   return rankWithAliases(query, eligible)
 }
 
