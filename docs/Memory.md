@@ -25,7 +25,7 @@ The focused gate is available through `MEMORY_RELEVANCE_GATE_MODE`. The default 
 
 Start with shadow mode and compare `memoryGateMs`, `memoryGateBaselineCount`, `memoryGateSelectedCount` and `memoryLookupMs` in LangSmith's chat request traces. Counts alone cannot measure relevance. Use labeled synthetic queries or an appropriately approved evaluation set to check missed and irrelevant memories, especially indirect requests. The reserved offline set achieved 71.4% recall, so review this tradeoff before enabling `on`. Shadow mode adds local ranking work but makes no extra database or model calls. Roll back by setting the mode to `off` and redeploying.
 
-Run `npm run eval:memory:gate:extended` and `npm test` locally. The production gate is checked for parity with the offline experiment across all synthetic sets. Trace metadata contains counts and timings, not query text or memory values.
+Run `npm run eval:memory:gate:extended` and `npm test` locally. Tests check parity with the earlier offline fixtures and cover subsequent production refinements. Trace metadata contains counts and timings, not query text or memory values.
 
 #### Personal-setting refinement
 
@@ -34,6 +34,14 @@ The gate now limits explicit personal-setting requests to the setting named in t
 Run `npm run eval:memory:gate:refinement` for the synthetic comparison. On 24 development queries, the lexical baseline selected 17 irrelevant memories, the previous gate selected 3, and the refined gate selected 0. Both gate versions had Recall@10 of 1.00 on those queries. On 10 reserved queries, the refined gate had Recall@10 of 0.80 and zero irrelevant selections, missing an indirect units request. One local run measured about 0.025 ms median and 0.047 ms p95 for the reserved gate, excluding database and model time.
 
 These examples are synthetic and the development set informed the change. Continue using shadow mode for a measured rollout; the results do not establish live answer quality or latency. The gate remains controlled by `MEMORY_RELEVANCE_GATE_MODE`.
+
+#### Workspace-question refinement
+
+In a production shadow session, the Cedar and Maple database questions each reported three baseline and three gated selections. The trace contains counts only, so the selected identities and the exact cause remain unknown. A synthetic reproduction showed how matching generic words such as “project” or a partial database key can admit unrelated memories.
+
+For explicit workspace questions with a recognizable subject, the gate now requires a workspace-scoped candidate whose key matches the requested subject. For example, a database-engine question can retain `database_engine` while omitting `project_identifier` and `database_label`. The existing candidate lookup still determines the active workspace. Personal-setting requests retain their separate behavior. Unrecognized phrasing falls back to the earlier gate, and indirect wording can still be missed.
+
+Run `npm run eval:memory:gate:refinement` for the workspace-focus comparison. On ten synthetic queries, the earlier offline gate made 13 irrelevant selections and the refined gate made zero, with Recall@10 of 1.00 for both. This is a development set, so the results need fresh validation. Shadow mode continues to use baseline selections for chat responses. Repeat the workspace queries after deploying the change in shadow mode and review aggregate timings and counts before considering activation.
 
 The extractor does not generate audience scope. When persisting a candidate, the store joins its evidence message to the persisted conversation and derives the workspace from that conversation. It rejects a source if the message is not an owned user message, its evidence quote does not match, or its workspace is not owned by the conversation owner. Existing memories remain user-wide (`workspaceId IS NULL`) after migration.
 
