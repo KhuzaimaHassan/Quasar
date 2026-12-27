@@ -58,3 +58,28 @@ export const reservedCases: Case[] = [
   { name: 'instruction length', query: 'Keep your responses brief', workspace: null, relevant: ['length'] },
   { name: 'no workspace', query: 'Which test framework does this project use?', workspace: null, relevant: [] },
 ]
+
+// Reproduces the broad key overlaps seen in workspace-query shadow counts
+// without using account data. The actual selected production values are unknown.
+export const workspaceFocusMemories: Memory[] = [
+  { id: 'cedar-db', user: 'user-a', workspace: 'cedar', key: 'database_engine', value: 'PostgreSQL', updated: 20, confidence: 1 },
+  { id: 'maple-db', user: 'user-a', workspace: 'maple', key: 'database_engine', value: 'SQLite', updated: 19, confidence: 1 },
+  { id: 'label', user: 'user-a', workspace: null, key: 'database_label', value: 'Sample label', updated: 18, confidence: 1 },
+  { id: 'project', user: 'user-a', workspace: null, key: 'project_identifier', value: 'Sample identifier', updated: 17, confidence: 1 },
+  { id: 'region', user: 'user-a', workspace: 'cedar', key: 'project_region', value: 'Lisbon', updated: 16, confidence: 1 },
+  { id: 'editor', user: 'user-a', workspace: null, key: 'preferred_editor', value: 'Helix', updated: 15, confidence: 1 },
+  { id: 'foreign', user: 'user-b', workspace: 'cedar', key: 'database_engine', value: 'MariaDB', updated: 21, confidence: 1 },
+]
+
+export const workspaceFocusCases: Case[] = [
+  { name: 'cedar database', query: 'Which database engine does this project use?', workspace: 'cedar', relevant: ['cedar-db'] },
+  { name: 'maple database', query: 'Which database engine does this project use?', workspace: 'maple', relevant: ['maple-db'] },
+  { name: 'named database', query: 'Show the database engine for this workspace', workspace: 'cedar', relevant: ['cedar-db'] },
+  { name: 'short database', query: 'What database does this workspace use?', workspace: 'cedar', relevant: ['cedar-db'] },
+  { name: 'project region', query: 'Which region does this project use?', workspace: 'cedar', relevant: ['region'] },
+  { name: 'personal editor', query: 'Which editor do I prefer?', workspace: 'cedar', relevant: ['editor'] },
+  { name: 'no workspace', query: 'Which database engine does this project use?', workspace: null, relevant: [] },
+  { name: 'other workspace region', query: 'Which region does this project use?', workspace: 'maple', relevant: [] },
+  { name: 'general explanation', query: 'Explain PostgreSQL indexes in simple terms', workspace: 'cedar', relevant: [] },
+  { name: 'mixed style', query: 'Use my preferred editor to explain database engines', workspace: 'cedar', relevant: ['editor'] },
+]

@@ -9,9 +9,9 @@ import { verificationCases, verificationMemories } from '../evals/memory-gate-ve
 import { extendedCases, extendedMemories, validationCases, validationMemories } from '../evals/memory-gate-extended-data'
 import { selectCandidates } from '../evals/memory-relevance'
 import { getChatMemories } from '../src/lib/memory-store'
-import { refinementCases, refinementMemories } from '../evals/memory-gate-refinement-data'
+import { refinementCases, refinementMemories, workspaceFocusCases, workspaceFocusMemories } from '../evals/memory-gate-refinement-data'
 
-test('production gate matches the offline experiment on all synthetic sets', () => {
+test('production gate matches the earlier offline fixtures', () => {
   for (const [cases, rows] of [
     [holdoutCases, holdoutMemories], [gateChallenge, holdoutMemories],
     [verificationCases, verificationMemories], [extendedCases, extendedMemories],
@@ -79,5 +79,29 @@ test('personal setting requests exclude unrelated topic memories', () => {
     const selected = rankWithFocusedMemoryGate(item.query, candidates)
     assert.deepEqual(selected.map(memory => candidates.find(row => row === memory)?.id).sort(),
       [...item.relevant].sort(), name)
+  }
+})
+
+test('workspace questions exclude unrelated global and workspace labels', () => {
+  const candidates = [
+    { key: 'database_engine', value: 'PostgreSQL', workspace: 'cedar' },
+    { key: 'database_label', value: 'Sample label', workspace: null },
+    { key: 'project_identifier', value: 'Sample identifier', workspace: null },
+    { key: 'project_region', value: 'Lisbon', workspace: 'cedar' },
+    { key: 'database_label', value: 'Sample label', workspace: 'cedar' },
+  ]
+  assert.deepEqual(rankWithFocusedMemoryGate('Which database engine does this project use?', candidates), [candidates[0]])
+  assert.deepEqual(rankWithFocusedMemoryGate('Show the database engine for this workspace', candidates), [candidates[0]])
+  assert.deepEqual(rankWithFocusedMemoryGate('Which database engine does this project use?', candidates.map(
+    memory => ({ ...memory, workspace: null }),
+  )), [])
+})
+
+test('workspace focus cases select only labeled memories', () => {
+  for (const item of workspaceFocusCases) {
+    const candidates = selectCandidates(workspaceFocusMemories, item.workspace)
+    const selected = rankWithFocusedMemoryGate(item.query, candidates)
+    assert.deepEqual(selected.map(memory => candidates.find(row => row === memory)?.id).sort(),
+      [...item.relevant].sort(), item.name)
   }
 })

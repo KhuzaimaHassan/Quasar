@@ -98,7 +98,24 @@ function personalSettingHeads(text: string): Set<string> | null {
   return heads.length ? new Set(heads) : null
 }
 
-/** The focused offline experiment, applied only to already selected candidates. */
+// For an explicit project question, match the requested subject. Words such as
+// "project" and "workspace" describe the audience and should not select facts.
+function workspaceSubject(text: string): string[] | null {
+  const question = text.match(/^(?:which|what|where)\s+(.+?)\s+(?:does|do|is|are|powers|runs)\b/)
+    ?? text.match(/^(?:please\s+)?(?:name|show|list|tell me)\s+(?:the\s+)?(.+?)\s+(?:for|in|of)\s+(?:this|our) (?:workspace|project)\b/)
+  if (!question) return null
+  const subject = [...terms(question[1])].filter(term => !['the', 'this', 'our', 'project', 'workspace'].includes(term))
+  return subject.length ? subject : null
+}
+
+function matchesWorkspaceSubject(memory: GateMemory, subject: string[]): boolean {
+  if (memory.workspace === null) return false
+  const key = terms(memory.key)
+  const head = subject[subject.length - 1]
+  return key.has(head) || (key.size === 1 && key.has(subject[0]))
+}
+
+/** Focused relevance gating, applied only to already selected candidates. */
 export function rankWithFocusedMemoryGate(query: string, candidates: GateMemory[]): GateMemory[] {
   const text = normalize(query).toLowerCase().trim()
   if (/^how (?:do|can|does|to)\b/.test(text) && !/^how (?:do|did) (?:i|we) prefer\b/.test(text)) return []
@@ -119,7 +136,9 @@ export function rankWithFocusedMemoryGate(query: string, candidates: GateMemory[
   const requested = new Set(requestGate(query, candidates))
   const queryTerms = terms(text)
   const heads = personalSettingHeads(text)
-  const eligible = candidates.filter(memory => (!heads || [...terms(memory.key)].some(term => heads.has(term))) && (requested.has(memory)
+  const subject = workspaceQuestion && !recall && !instruction && !preferQuestion ? workspaceSubject(text) : null
+  const eligible = candidates.filter(memory => (!subject || matchesWorkspaceSubject(memory, subject))
+    && (!heads || [...terms(memory.key)].some(term => heads.has(term))) && (requested.has(memory)
     || (recall || instruction || workspaceQuestion || preferQuestion)
       && [...terms(memory.key)].some(term => queryTerms.has(term))
     || valueQuestion && [...terms(memory.key)].every(term => queryTerms.has(term))
