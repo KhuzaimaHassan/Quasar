@@ -115,9 +115,36 @@ function matchesWorkspaceSubject(memory: GateMemory, subject: string[]): boolean
   return key.has(head) || (key.size === 1 && key.has(subject[0]))
 }
 
+// Handle explicit lists independently so the final subject cannot suppress
+// earlier requested facts. Limit each match to workspace-scoped keys.
+function workspaceFactList(text: string): string[][] | null {
+  const match = text.match(/^(?:which|what)\s+(.+?)\s+(?:does|do)\s+(?:this|our)\s+(?:workspace|project)\s+(?:use|have)\b/)
+  if (!match || !/\band\b/.test(match[1])) return null
+  const subjects = match[1].split(/\band\b/).map(part => [...terms(part)].filter(term => term !== 'the'))
+  return subjects.every(subject => subject.length > 0) ? subjects : null
+}
+
 /** Focused relevance gating, applied only to already selected candidates. */
 export function rankWithFocusedMemoryGate(query: string, candidates: GateMemory[]): GateMemory[] {
   const text = normalize(query).toLowerCase().trim()
+  const mixed = text.match(/^(?:please\s+)?((?:use|apply|follow) (?:my|our) .+?)\s+to\s+(?:state|report|show|tell me)\s+(?:this|our) (?:workspace|project)['’]s\s+(.+?)[?.!]?$/)
+  if (mixed) {
+    const preference = rankWithFocusedMemoryGate(mixed[1], candidates)
+    const fact = rankWithFocusedMemoryGate(`Which ${mixed[2]} does this workspace use?`, candidates)
+    const selected = new Set([...preference, ...fact])
+    return rankWithAliases(query, candidates.filter(memory => selected.has(memory)))
+  }
+  const subjects = workspaceFactList(text)
+  if (subjects) {
+    return rankWithAliases(query, candidates.filter(memory => subjects.some(subject => matchesWorkspaceSubject(memory, subject))))
+  }
+  // A deployment-location question often uses a verb instead of the saved
+  // key's noun form. Match location keys without adding an LLM call.
+  if (/^where is (?:this|our) (?:workspace|project) (?:deployed|hosted|located)\b/.test(text)) {
+    const locations = candidates.filter(memory => memory.workspace !== null &&
+      [...terms(memory.key)].some(term => ['region', 'location'].includes(term)))
+    return rankWithAliases('deployment region location', locations)
+  }
   if (/^how (?:do|can|does|to)\b/.test(text) && !/^how (?:do|did) (?:i|we) prefer\b/.test(text)) return []
   const recall = /\b(?:did|do|have|had) (?:i|we) (?:save|prefer|choose|pick|set|store|request|use|deploy)\b/.test(text)
     || /^remind me\b/.test(text)

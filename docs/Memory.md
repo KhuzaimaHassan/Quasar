@@ -105,6 +105,12 @@ The 32 additional development queries exposed seven irrelevant selections with t
 
 The reserved set missed the indirect timezone and framework requests. The earlier sets informed development, so their perfect recall is optimistic. Recall is averaged over queries with relevant memories, and precision uses ten available slots per query. In one local run focused ranking on the extended set took about 0.04 ms median and 0.11 ms p95; timings vary and exclude database, network and model time. These small synthetic sets cannot establish production quality or end-to-end latency. Keep the gate offline until broader independently labeled examples and a measured rollout support enabling it.
 
+#### Multi-fact and indirect workspace requests
+
+Production shadow observations showed a two-fact database/region request selecting only one candidate. The focused gate now handles explicit workspace subject lists independently, recognizes common deployment-location wording, and combines an explicit preference instruction with a workspace fact request. Selection remains capped at ten and uses no extra model call. These rules cover specific English forms and may miss other paraphrases.
+
+The synthetic workspace-focus evaluation now includes 13 cases. The focused gate achieved Recall@10 1.00 with zero irrelevant selections on these development examples. The earlier offline gate selected 16 irrelevant memories. The separate reserved set still achieved 0.80 recall, missing an indirect units request. Run `npm run eval:memory:gate:refinement` and the identity-based tests in `tests/memory-relevance-gate.test.ts`. These results exclude database and model time. Monitor live answer quality after rollout and use `MEMORY_RELEVANCE_GATE_MODE=shadow` to return to baseline selection if needed.
+
 ## Protecting user decisions
 
 | Operation | Result |
