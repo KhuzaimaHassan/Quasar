@@ -72,6 +72,9 @@ export const workspaceFocusMemories: Memory[] = [
 ]
 
 export const workspaceFocusCases: Case[] = [
+  { name: 'two workspace facts', query: 'Which database engine and deployment region does this workspace use?', workspace: 'cedar', relevant: ['cedar-db', 'region'] },
+  { name: 'indirect deployment', query: 'Where is this project deployed?', workspace: 'cedar', relevant: ['region'] },
+  { name: 'indirect other workspace', query: 'Where is this project deployed?', workspace: 'maple', relevant: [] },
   { name: 'cedar database', query: 'Which database engine does this project use?', workspace: 'cedar', relevant: ['cedar-db'] },
   { name: 'maple database', query: 'Which database engine does this project use?', workspace: 'maple', relevant: ['maple-db'] },
   { name: 'named database', query: 'Show the database engine for this workspace', workspace: 'cedar', relevant: ['cedar-db'] },

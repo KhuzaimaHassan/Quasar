@@ -105,3 +105,22 @@ test('workspace focus cases select only labeled memories', () => {
       [...item.relevant].sort(), item.name)
   }
 })
+
+test('workspace lists retain each requested fact and indirect deployment questions find location', () => {
+  const candidates = selectCandidates(workspaceFocusMemories, 'cedar')
+  for (const [query, expected] of [
+    ['Which database engine and deployment region does this workspace use?', ['cedar-db', 'region']],
+    ['Which deployment region and database engine does this project use?', ['cedar-db', 'region']],
+    ['Where is this project deployed?', ['region']],
+    ['Where is this workspace hosted?', ['region']],
+  ] as const) {
+    const selected = rankWithFocusedMemoryGate(query, candidates)
+    assert.deepEqual(selected.map(memory => candidates.find(row => row === memory)?.id).sort(),
+      [...expected].sort(), query)
+  }
+  const other = selectCandidates(workspaceFocusMemories, 'maple')
+  assert.deepEqual(rankWithFocusedMemoryGate('Where is this project deployed?', other), [])
+  const mixed = selectCandidates(refinementMemories, 'cedar')
+  const selected = rankWithFocusedMemoryGate('Use my preferred format to state this workspace’s deployment region.', mixed)
+  assert.deepEqual(selected.map(memory => mixed.find(row => row === memory)?.id).sort(), ['format', 'region'])
+})
