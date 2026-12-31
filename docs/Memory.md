@@ -111,6 +111,20 @@ Production shadow observations showed a two-fact database/region request selecti
 
 The synthetic workspace-focus evaluation now includes 13 cases. The focused gate achieved Recall@10 1.00 with zero irrelevant selections on these development examples. The earlier offline gate selected 16 irrelevant memories. The separate reserved set still achieved 0.80 recall, missing an indirect units request. Run `npm run eval:memory:gate:refinement` and the identity-based tests in `tests/memory-relevance-gate.test.ts`. These results exclude database and model time. Monitor live answer quality after rollout and use `MEMORY_RELEVANCE_GATE_MODE=shadow` to return to baseline selection if needed.
 
+#### Production rollout check, December 31, 2026
+
+After deploying the multi-fact refinement, Vercel showed the merged production build ready. The production `MEMORY_RELEVANCE_GATE_MODE` was set to `on` and the build was redeployed. Five synthetic chat queries were checked in Quasar and matched to their LangSmith `chat-request-latency` traces.
+
+| Query | Baseline candidates | Gated memories | Gate time | Memory lookup | Server first text |
+|---|---:|---:|---:|---:|---:|
+| Cedar database and deployment region | 3 | 2 | 2.526 ms | 46 ms | 1,456 ms |
+| Cedar database engine | 3 | 1 | 8.159 ms | 42 ms | 927 ms |
+| Maple database engine | 3 | 1 | 1.855 ms | 19 ms | 819 ms |
+| Cedar indirect deployment question | 1 | 1 | 0.277 ms | 15 ms | 598 ms |
+| Unrelated Japan question | 0 | 0 | 0.234 ms | 16 ms | 901 ms |
+
+All five traces reported gate mode `on`. Quasar answered the two-fact query with PostgreSQL and Lisbon, returned PostgreSQL in Cedar and SQLite in Maple, answered the indirect deployment question with Lisbon, and returned Tokyo for the unrelated control. This small synthetic sample supports the multi-fact and workspace cases checked here. It does not establish quality across user traffic or all paraphrases. The separate reserved offline set still misses an indirect measurement-units request. Continue monitoring user-facing answer quality, and switch the Vercel production setting to `shadow` and redeploy to restore baseline selection if a regression appears.
+
 ## Protecting user decisions
 
 | Operation | Result |
