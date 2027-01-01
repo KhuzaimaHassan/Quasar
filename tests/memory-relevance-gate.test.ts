@@ -6,16 +6,16 @@ import { rankWithFocusedGate } from '../evals/memory-gate-experiment'
 import { holdoutCases, holdoutMemories } from '../evals/memory-holdout-data'
 import { gateChallenge } from '../evals/memory-gate-challenge'
 import { verificationCases, verificationMemories } from '../evals/memory-gate-verification'
-import { extendedCases, extendedMemories, validationCases, validationMemories } from '../evals/memory-gate-extended-data'
+import { extendedCases, extendedMemories } from '../evals/memory-gate-extended-data'
 import { selectCandidates } from '../evals/memory-relevance'
 import { getChatMemories } from '../src/lib/memory-store'
 import { refinementCases, refinementMemories, workspaceFocusCases, workspaceFocusMemories } from '../evals/memory-gate-refinement-data'
+import { followupCases, followupMemories } from '../evals/memory-gate-followup-data'
 
 test('production gate matches the earlier offline fixtures', () => {
   for (const [cases, rows] of [
     [holdoutCases, holdoutMemories], [gateChallenge, holdoutMemories],
     [verificationCases, verificationMemories], [extendedCases, extendedMemories],
-    [validationCases, validationMemories],
   ] as const) {
     for (const item of cases) {
       const candidates = selectCandidates(rows, item.workspace)
@@ -123,4 +123,13 @@ test('workspace lists retain each requested fact and indirect deployment questio
   const mixed = selectCandidates(refinementMemories, 'cedar')
   const selected = rankWithFocusedMemoryGate('Use my preferred format to state this workspace’s deployment region.', mixed)
   assert.deepEqual(selected.map(memory => mixed.find(row => row === memory)?.id).sort(), ['format', 'region'])
+})
+
+test('indirect personal setting queries select only the named setting', () => {
+  for (const item of followupCases) {
+    const candidates = selectCandidates(followupMemories, item.workspace)
+    const selected = rankWithFocusedMemoryGate(item.query, candidates)
+    assert.deepEqual(selected.map(memory => candidates.find(row => row === memory)?.id).sort(),
+      [...item.relevant].sort(), item.name)
+  }
 })

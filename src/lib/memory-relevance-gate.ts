@@ -13,11 +13,12 @@ export type MemoryGateMetrics = {
 const aliases: Readonly<Record<string, string>> = {
   replies: 'response', reply: 'response', responses: 'response', answers: 'response', answer: 'response',
   brief: 'concise', shorter: 'concise', bullets: 'bullet', bulleted: 'bullet', points: 'point',
+  unit: 'units', tests: 'test',
   postgres: 'postgresql', javascript: 'javascript', js: 'javascript', typescript: 'typescript', ts: 'typescript',
 }
 
 function normalize(text: string) {
-  return text.replace(/[\p{L}\p{N}]+/gu, word => {
+  return text.replace(/\btime\s+zone\b/gi, 'timezone').replace(/[\p{L}\p{N}]+/gu, word => {
     const key = word.toLowerCase()
     return Object.prototype.hasOwnProperty.call(aliases, key) ? aliases[key] : word
   })
@@ -98,6 +99,19 @@ function personalSettingHeads(text: string): Set<string> | null {
   return heads.length ? new Set(heads) : null
 }
 
+// Some personal-setting questions describe the subject indirectly, such as
+// "What units should my measurements use?" Keep candidate matching tied to
+// the named setting, so adjacent keys like response_format do not leak in.
+function indirectSettingTerms(text: string): Set<string> | null {
+  const shouldUse = text.match(/^(?:what|which)\s+(.+?)\s+should\s+my\s+(.+?)\s+(?:use|follow|have)\b/)
+  const personalRecall = text.match(/^(?:what|which)\s+(.+?)\s+(?:do|did)\s+(?:i|we)\s+(?:use|prefer|choose|pick|set|store|request|save)\b/)
+  const subject = shouldUse?.[1] ?? personalRecall?.[1]
+  if (!subject) return null
+  if (shouldUse && /\b(?:project|workspace)\b/.test(shouldUse[2])) return null
+  const selectedTerms = terms(subject)
+  return selectedTerms.size ? selectedTerms : null
+}
+
 // For an explicit project question, match the requested subject. Words such as
 // "project" and "workspace" describe the audience and should not select facts.
 function workspaceSubject(text: string): string[] | null {
@@ -146,6 +160,17 @@ export function rankWithFocusedMemoryGate(query: string, candidates: GateMemory[
     return rankWithAliases('deployment region location', locations)
   }
   if (/^how (?:do|can|does|to)\b/.test(text) && !/^how (?:do|did) (?:i|we) prefer\b/.test(text)) return []
+  const indirectTerms = indirectSettingTerms(text)
+  if (indirectTerms) {
+    const matches = candidates.map(memory => ({ memory,
+      overlap: [...terms(memory.key)].filter(term => indirectTerms.has(term)).length }))
+      .filter(match => match.overlap > 0)
+    if (matches.length) {
+      const best = Math.max(...matches.map(match => match.overlap))
+      const eligible = matches.filter(match => match.overlap === best).map(match => match.memory)
+      return rankWithAliases(query, eligible)
+    }
+  }
   const recall = /\b(?:did|do|have|had) (?:i|we) (?:save|prefer|choose|pick|set|store|request|use|deploy)\b/.test(text)
     || /^remind me\b/.test(text)
   const instruction = /^(?:please\s+)?(?:use|apply|follow) (?:my|our)\b/.test(text)
