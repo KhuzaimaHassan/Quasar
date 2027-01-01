@@ -17,6 +17,7 @@
     "eval:memory:gate": "tsx evals/memory-gate-experiment.ts",
     "eval:memory:gate:extended": "tsx evals/memory-gate-extended.ts",
     "eval:memory:gate:refinement": "tsx evals/memory-gate-refinement.ts",
+    "eval:memory:gate:followup": "tsx evals/memory-gate-followup.ts",
     "postinstall": "prisma generate",
     "scan:secrets": "node scripts/scan-secrets.mjs",
     "prepare": "husky"
