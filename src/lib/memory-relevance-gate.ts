@@ -141,6 +141,12 @@ function workspaceFactList(text: string): string[][] | null {
 /** Focused relevance gating, applied only to already selected candidates. */
 export function rankWithFocusedMemoryGate(query: string, candidates: GateMemory[]): GateMemory[] {
   const text = normalize(query).toLowerCase().trim()
+  // A first-person format question asks for the saved answer-format
+  // preference. Keep it separate from response length and other settings.
+  if (/^how should (?:i|we) (?:format|structure|organize) (?:my|our) responses?\b/.test(text)) {
+    const formatMemories = candidates.filter(memory => terms(memory.key).has('format'))
+    return rankWithAliases(query, formatMemories)
+  }
   const mixed = text.match(/^(?:please\s+)?((?:use|apply|follow) (?:my|our) .+?)\s+to\s+(?:state|report|show|tell me)\s+(?:this|our) (?:workspace|project)['’]s\s+(.+?)[?.!]?$/)
   if (mixed) {
     const preference = rankWithFocusedMemoryGate(mixed[1], candidates)

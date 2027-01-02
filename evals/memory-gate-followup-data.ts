@@ -16,6 +16,7 @@ export const followupCases: Case[] = [
   { name: 'measurement units paraphrase', query: 'Which measurement units should my reports use?', workspace: null, relevant: ['units'] },
   { name: 'length setting paraphrase', query: 'What response length should my summaries use?', workspace: null, relevant: ['length'] },
   { name: 'format setting paraphrase', query: 'Which format should my reports follow?', workspace: null, relevant: ['format'] },
+  { name: 'first-person format recall', query: 'How should I format my answers?', workspace: null, relevant: ['format'] },
   { name: 'timezone setting paraphrase', query: 'What timezone should my calendar use?', workspace: null, relevant: ['timezone'] },
   { name: 'split timezone paraphrase', query: 'What time zone should my calendar use?', workspace: null, relevant: ['timezone'] },
   { name: 'saved measurement recall', query: 'Which measurement system did I choose?', workspace: null, relevant: ['units'] },

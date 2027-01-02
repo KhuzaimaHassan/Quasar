@@ -133,3 +133,10 @@ test('indirect personal setting queries select only the named setting', () => {
       [...item.relevant].sort(), item.name)
   }
 })
+
+test('first-person answer-format questions select format without selecting response length', () => {
+  const candidates = selectCandidates(followupMemories, null)
+  const selected = rankWithFocusedMemoryGate('How should I format my answers?', candidates)
+  assert.deepEqual(selected, [candidates.find(memory => memory.id === 'format')])
+  assert.deepEqual(rankWithFocusedMemoryGate('How should I format this CSV?', candidates), [])
+})
