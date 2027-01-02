@@ -131,6 +131,12 @@ Run `npm run eval:memory:gate:followup` to evaluate the production gate directly
 
 The change recognizes personal setting questions such as “What units should my measurements use?”, matches multiword “time zone” to a saved timezone key, and handles “What did we choose for tests in this project?” while selecting only the best matching setting key. The checks also cover general explanations, generic advice, an unrelated survey length, a sample calendar and workspace isolation. This small, developer-authored set measures gate selection only; it does not verify whether a model uses a selected memory correctly or represent real user traffic. The production gate remains controlled by `MEMORY_RELEVANCE_GATE_MODE` and can be returned to `shadow` with a redeploy.
 
+#### Live paraphrase miss and focused fix
+
+A live query, “How should I format my answers?”, returned no saved preference. Its LangSmith trace showed three baseline candidates, zero gate-selected memories, and 3.1 ms gate time; the full request took 4.49 seconds, with about 3.99 seconds in model generation. The same deployment correctly selected zero memories for an unrelated musical-instrument question. This exposed a missed first-person format phrasing, not a latency issue.
+
+The gate now recognizes first-person questions about formatting, structuring, or organizing the user's answers, responses, or replies. It selects only candidates whose key identifies a format, so a similarly named response-length memory is not included. The follow-up fixture and regression test cover the live phrase and an unrelated CSV-format question. Run `npm run eval:memory:gate:followup` and `npm test` to verify this path. The rule is narrow and still does not establish recall for all natural-language paraphrases.
+
 ## Protecting user decisions
 
 | Operation | Result |
